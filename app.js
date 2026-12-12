@@ -855,6 +855,10 @@
     $('#call-mute').hidden = !inCall;
     $('#call-speaker').hidden = !inCall;
     $('#call-hold').hidden = !inCall;
+    $('#ctl-accept').hidden = state !== 'incoming';
+    $('#ctl-mute').hidden = !inCall;
+    $('#ctl-speaker').hidden = !inCall;
+    $('#ctl-hold').hidden = !inCall;
     $('#call-timer').hidden = !(active || state === 'reconnecting' || state === 'held');
     $('#call-quality').hidden = !active;
     $('#call-end-label').textContent = state === 'incoming' ? 'رفض' : inCall && state !== 'connecting' ? 'إنهاء' : 'إلغاء';
