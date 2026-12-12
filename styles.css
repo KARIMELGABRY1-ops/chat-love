@@ -506,3 +506,10 @@ body[data-wall="5"] .row.other .bubble .txt{color:#F6EDE7}
   .peer{gap:8px}
   .peer-name{font-size:17px}
 }
+
+html[data-theme="dark"] .topbar{background:rgba(26,17,19,.92);border-bottom-color:var(--hair)}
+html[data-theme="dark"] .composer{background:rgba(26,17,19,.95);border-top-color:var(--hair)}
+html[data-theme="dark"] .composer .icon-btn.round{background:#2A1C21;border-color:var(--hair)}
+html[data-theme="dark"] .input-wrap textarea{background:#2A1C21;color:var(--ink)}
+html[data-theme="dark"] .sheet{background:var(--paper-2)}
+html[data-theme="dark"] .chat{background:transparent}
