@@ -91,6 +91,12 @@
     <div class="input-wrap">
       <textarea id="input" rows="1" placeholder="اكتب رسالة…" enterkeyhint="send"></textarea>
     </div>
+    <button id="btn-emoji" class="icon-btn round" aria-label="إيموجي وستيكر">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg>
+    </button>
+    <button id="btn-camera" class="icon-btn round" aria-label="كاميرا">
+      <svg viewBox="0 0 24 24"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.2l1-1.6h6.6l1 1.6h1.2A2.5 2.5 0 0 1 19 8.5v9A2.5 2.5 0 0 1 16.5 20h-11A2.5 2.5 0 0 1 3 17.5v-9z"/><circle cx="11" cy="13" r="3.4"/></svg>
+    </button>
     <button id="btn-mic" class="icon-btn round mic" aria-label="تسجيل صوتي">
       <svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15z"/><path d="M18.5 11.5a6.5 6.5 0 0 1-13 0M12 18v3"/></svg>
     </button>
@@ -201,6 +207,27 @@
     <div class="sep"></div>
     <p class="sheet-note">المكالمات صوتية من المتصفح بين الموبايلين على طول. لو واحد فيكم على شبكة قافلة (واي فاي شركة مثلاً) ممكن الصوت ميعديش، والشاشة هتقولك إن المكالمة مش متصلة.</p>
     <button id="btn-logout" class="btn-ghost">خروج من الحساب</button>
+  </div>
+</div>
+
+<div id="panel" class="panel" hidden>
+  <div class="panel-tabs">
+    <button id="tab-emoji" class="on" type="button">إيموجي</button>
+    <button id="tab-stickers" type="button">ستيكر</button>
+  </div>
+  <div id="panel-emoji" class="panel-grid emoji"></div>
+  <div id="panel-stickers" class="panel-grid stickers" hidden></div>
+</div>
+
+<div id="camera" class="camera" hidden>
+  <video id="cam-video" autoplay playsinline muted></video>
+  <div class="cam-top">
+    <button id="cam-close" class="cam-icon" aria-label="قفل">✕</button>
+    <span id="cam-timer" class="cam-timer" hidden>0:00</span>
+    <button id="cam-mode" class="cam-icon cam-mode" aria-label="نوع">صورة</button>
+  </div>
+  <div class="cam-bar">
+    <button id="cam-shot" class="cam-shot" aria-label="تصوير"><i></i></button>
   </div>
 </div>
 
