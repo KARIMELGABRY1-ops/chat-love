@@ -341,3 +341,43 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .avatar.big{width:82px;height:82px;font-size:30px;cursor:pointer;box-shadow:0 12px 24px -14px rgba(110,32,54,.8), inset 0 1px 0 rgba(255,255,255,.2);transition:transform .15s}
 .avatar.big:active{transform:scale(.96)}
 .avatar-hint{font-size:10.5px;color:var(--ink-3)}
+
+/* ---------- composer extras ---------- */
+.composer .icon-btn.round{width:40px;height:40px;flex:0 0 auto}
+.composer .icon-btn.round svg{width:19px;height:19px}
+
+/* ---------- emoji + sticker panel ---------- */
+.panel{
+  position:absolute;inset-inline:0;bottom:calc(64px + var(--safe-b));z-index:6;
+  max-height:46dvh;display:flex;flex-direction:column;
+  background:var(--paper-2);border-top:1px solid var(--hair);
+  border-radius:22px 22px 0 0;box-shadow:0 -18px 40px -24px rgba(36,22,25,.4);
+  animation:slideUp .2s both;
+}
+.panel-tabs{display:flex;gap:6px;padding:9px 12px 5px}
+.panel-tabs button{flex:1;height:32px;border-radius:11px;font-size:12.5px;color:var(--ink-2);background:rgba(110,32,54,.05)}
+.panel-tabs button.on{background:var(--burgundy);color:var(--cream);font-weight:700}
+.panel-grid{overflow-y:auto;padding:6px 10px 12px}
+.panel-grid.emoji{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+.panel-grid.emoji button{font-size:23px;line-height:1;height:40px;border-radius:10px}
+.panel-grid.emoji button:active{background:rgba(110,32,54,.08)}
+.panel-grid.stickers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.panel-grid.stickers button{padding:4px;border-radius:14px;background:rgba(255,255,255,.7);border:1px solid var(--hair)}
+.panel-grid.stickers img{width:100%;height:auto;display:block;border-radius:10px}
+
+/* ---------- camera ---------- */
+.camera{position:fixed;inset:0;z-index:80;background:#0B0709;display:flex;flex-direction:column}
+#cam-video{flex:1;width:100%;height:100%;object-fit:cover;background:#000}
+.cam-top{position:absolute;top:calc(12px + var(--safe-t));inset-inline:14px;display:flex;align-items:center;justify-content:space-between;color:#fff}
+.cam-icon{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.16);color:#fff;font-size:15px}
+.cam-mode{width:auto;padding:0 14px;font-size:12.5px}
+.cam-timer{font-size:13px;padding:5px 12px;border-radius:99px;background:rgba(220,60,90,.85);font-variant-numeric:tabular-nums}
+.cam-bar{position:absolute;bottom:calc(28px + var(--safe-b));inset-inline:0;display:flex;justify-content:center}
+.cam-shot{width:74px;height:74px;border-radius:50%;border:4px solid rgba(255,255,255,.85);display:grid;place-items:center}
+.cam-shot i{width:58px;height:58px;border-radius:50%;background:#E9707F;transition:border-radius .18s,transform .18s}
+.cam-shot.rec i{border-radius:8px;transform:scale(.55);background:#FF4D6A}
+
+/* ---------- video + sticker bubbles ---------- */
+.bubble video.clip{display:block;width:100%;max-width:250px;border-radius:15px;background:#000}
+.row.stickerrow .bubble{background:none;border:0;box-shadow:none;padding:2px}
+.bubble img.stickerimg{display:block;width:140px;height:140px;object-fit:contain}
