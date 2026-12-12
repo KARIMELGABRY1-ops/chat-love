@@ -38,6 +38,7 @@
     unread: 0,
     registrationOpen: false,
     replyTo: null,
+    pinBottom: true,
     caret: 0,
     theme: localStorage.getItem('cl.theme') || 'light',
     wall: localStorage.getItem('cl.wall') || '0'
@@ -369,6 +370,7 @@
     return box.scrollHeight - box.scrollTop - box.clientHeight < 140;
   }
   function scrollToBottom(instant) {
+    S.pinBottom = true;
     const box = $('#messages');
     if (instant) box.style.scrollBehavior = 'auto';
     box.scrollTop = box.scrollHeight;
@@ -2389,6 +2391,7 @@
 
     const box = $('#messages');
     box.addEventListener('scroll', async () => {
+      S.pinBottom = nearBottom();
       if (box.scrollTop > 60 || !S.msgs.length) return;
       const first = S.msgs[0];
       if (typeof first.id !== 'number') return;
@@ -2414,6 +2417,17 @@
         box.scrollTop = box.scrollHeight - prevHeight;
       } catch {}
     });
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => {
+      if (!S.pinBottom) return;
+      const box = $('#messages');
+      if (!box) return;
+      box.scrollTop = box.scrollHeight;
+    });
+    const inner = $('#messages-inner');
+    if (inner) ro.observe(inner);
   }
 
   if ('serviceWorker' in navigator) {
