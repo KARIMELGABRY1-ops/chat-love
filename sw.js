@@ -1,4 +1,4 @@
-const CACHE = 'chatlove-v18';
+const CACHE = 'chatlove-v19';
 const API = 'https://chat-love.gabaly-platform.workers.dev';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'assets/icon.svg', 'assets/icon-192.png'];
 

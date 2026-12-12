@@ -57,10 +57,16 @@
       headers['Content-Type'] = 'application/json';
       payload = JSON.stringify(body);
     }
-    const res = await fetch(API_BASE + path, { method, headers, body: payload });
-    if (res.status === 401 && S.token) {
+    const maxWait = path === '/api/login' || (path === '/api/state' && !S.me) ? 12000 : 0;
+    const controller = maxWait ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), maxWait) : null;
+    let res;
+    try {
+      res = await fetch(API_BASE + path, { method, headers, body: payload, signal: controller?.signal });
+    } finally { if (timer) clearTimeout(timer); }
+    if (res.status === 401 && S.token && path !== '/api/login') {
       signOut(true);
-      throw new Error('auth');
+      throw Object.assign(new Error('auth'), {code:'auth', status:401});
     }
     if (!res.ok) {
       let data = {};
@@ -146,7 +152,11 @@
         enterChat(st);
         return;
       } catch (e) {
-        if (e.message !== 'auth') { /* network: still show auth */ }
+        if (e.code !== 'auth') {
+          showAuth('login');
+          authMsg('مش قادرين نفتح الشات دلوقتي. اتأكدي إن النت شغال وحمّلي الصفحة تاني.');
+          return;
+        }
       }
     }
     showAuth(S.registrationOpen ? 'register' : 'login');
@@ -159,16 +169,22 @@
     if (!handle || !pass) return;
     const btn = $('#login-form button');
     btn.disabled = true;
-    authMsg('');
+    authMsg('جاري تسجيل الدخول…');
+    let passwordAccepted = false;
     try {
-      const { token, me } = await api('/api/login', { method: 'POST', body: { handle, password: pass } });
+      const { token } = await api('/api/login', { method: 'POST', body: { handle, password: pass } });
+      passwordAccepted = true;
       S.token = token;
       localStorage.setItem(LS_TOKEN, token);
       idbSet('token', token);
       const st = await api('/api/state');
       enterChat(st);
     } catch (err) {
-      authMsg(err.status === 429 ? 'محاولات كتير، استنى شوية' : 'الاسم أو الباسورد غلط');
+      if (passwordAccepted) authMsg('بيانات الدخول اتقبلت، بس الشات مفتحش. جرّبي تعملي تحديث للصفحة.');
+      else if (err.status === 401 && err.code === 'bad') authMsg('الاسم أو الباسورد غلط');
+      else if (err.status === 429) authMsg('محاولات كتير. استني شوية قبل ما تجرّبي تاني.');
+      else if (err.status >= 500) authMsg('في مشكلة مؤقتة في الموقع. جرّبي تاني بعد شوية.');
+      else authMsg('مش قادرين نوصل للموقع. اتأكدي إن النت شغال وجرّبي تاني.');
     } finally {
       btn.disabled = false;
     }
