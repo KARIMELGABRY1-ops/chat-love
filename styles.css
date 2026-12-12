@@ -497,3 +497,12 @@ body[data-wall="4"] .messages{background:linear-gradient(160deg,rgba(228,239,233
 body[data-wall="5"] .messages{background:linear-gradient(160deg,#2A1B1F,#43242C)}
 body[data-wall="5"] .row.other .bubble{background:#3A252B;color:#F6EDE7}
 body[data-wall="5"] .row.other .bubble .txt{color:#F6EDE7}
+
+/* topbar: five controls on a narrow phone */
+@media (max-width:420px){
+  .topbar{gap:2px;padding-inline:8px}
+  .topbar .icon-btn{width:34px;height:34px;border-radius:11px}
+  .topbar .icon-btn svg{width:19px;height:19px}
+  .peer{gap:8px}
+  .peer-name{font-size:17px}
+}
