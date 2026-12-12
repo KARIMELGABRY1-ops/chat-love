@@ -517,3 +517,36 @@ html[data-theme="dark"] .composer .icon-btn{color:#E7C9CF}
 html[data-theme="dark"] .composer .icon-btn.round{background:#2A1C21;border-color:var(--hair);color:#E7C9CF}
 html[data-theme="dark"] .input-wrap textarea::placeholder{color:#8E7C79}
 html[data-theme="dark"] .icon-btn{color:#E7C9CF}
+
+/* ================= v11 ================= */
+/* reactions: sit inside the bubble, no overlap */
+.reactions{display:flex;gap:4px;margin-top:5px;margin-bottom:-1px;align-self:flex-start;flex-wrap:wrap}
+.chip{box-shadow:0 1px 4px rgba(60,20,30,.10)}
+
+/* voice: speed + scrubbable bar */
+.voice .bar{cursor:pointer;height:14px;display:flex;align-items:center;background:transparent !important}
+.voice .bar::before{content:'';position:absolute;inset-inline:0;height:3.5px;border-radius:3px;background:currentColor;opacity:.22}
+.own .voice .bar::before{background:rgba(251,243,231,.35);opacity:1}
+.other .voice .bar::before{background:rgba(110,32,54,.18);opacity:1}
+.voice .bar i{height:3.5px;z-index:1}
+.voice .speed{width:auto !important;min-width:34px;height:24px !important;border-radius:12px !important;font-size:10.5px;font-weight:700;padding:0 6px;display:grid;place-items:center;background:transparent !important;opacity:.8}
+.voice .speed.on{opacity:1;background:rgba(180,137,58,.22) !important}
+.own .voice .speed{color:var(--cream)}
+.other .voice .speed{color:var(--burgundy)}
+.voice .dur{min-width:56px}
+
+/* recording hint */
+.rec-hint{font-size:11.5px;color:var(--ink-3);margin-inline-start:6px}
+
+/* missed calls banner */
+.missed-banner{display:flex;align-items:center;gap:8px;margin:8px 12px 0;padding:10px 12px;border-radius:16px;background:rgba(179,38,30,.10);border:1px solid rgba(179,38,30,.22);color:#8E1F19;font-size:12.5px;animation:pop .22s both}
+.missed-banner .mb-icon{font-size:15px}
+.missed-banner .mb-text{flex:1;min-width:0}
+.missed-banner .mb-go{padding:6px 12px;border-radius:11px;background:#B3261E;color:#fff;font-size:12px;font-weight:700}
+.missed-banner .mb-x{width:24px;height:24px;color:#8E1F19;opacity:.7}
+html[data-theme="dark"] .missed-banner{background:rgba(240,138,128,.14);border-color:rgba(240,138,128,.3);color:#F0B7B1}
+html[data-theme="dark"] .missed-banner .mb-go{background:#C4503F}
+
+/* settings extras */
+.set-extra{display:flex;flex-direction:column;gap:8px}
+.set-extra .btn-soft{margin:0}
