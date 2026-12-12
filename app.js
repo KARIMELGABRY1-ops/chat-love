@@ -1,0 +1,1260 @@
+/* Chat Love - private two-person chat */
+(() => {
+  'use strict';
+
+  const API_BASE = 'https://chat-love.gabaly-platform.workers.dev';
+  const LS_TOKEN = 'cl.token';
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+
+  const SVG_TICK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L20 6.5"/></svg>';
+  const SVG_TICKS = '<svg viewBox="0 0 24 24"><path d="M2 12.5l4.2 4.2L15 6.5"/><path d="M9 16.7L10.3 18 22 6.5"/></svg>';
+  const SVG_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></svg>';
+  const SVG_PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 4h4v16H7zM13 4h4v16h-4z"/></svg>';
+
+  const S = {
+    token: localStorage.getItem(LS_TOKEN) || '',
+    me: null,
+    other: null,
+    online: [],
+    msgs: [],
+    byId: new Map(),
+    ws: null,
+    wsOpen: false,
+    retry: 0,
+    hb: null,
+    lastReadId: 0,
+    otherReadId: 0,
+    typingSentAt: 0,
+    typingStop: null,
+    peerTypingTimer: null,
+    tmp: 0,
+    unread: 0,
+    registrationOpen: false
+  };
+
+  /* ---------------- api ---------------- */
+  async function api(path, { method = 'GET', body, raw, contentType } = {}) {
+    const headers = {};
+    if (S.token) headers.Authorization = 'Bearer ' + S.token;
+    let payload;
+    if (raw !== undefined) {
+      payload = raw;
+      if (contentType) headers['Content-Type'] = contentType;
+    } else if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    const res = await fetch(API_BASE + path, { method, headers, body: payload });
+    if (res.status === 401 && S.token) {
+      signOut(true);
+      throw new Error('auth');
+    }
+    if (!res.ok) {
+      let data = {};
+      try { data = await res.json(); } catch {}
+      throw Object.assign(new Error(data.error || 'http'), { code: data.error, status: res.status });
+    }
+    const ct = res.headers.get('content-type') || '';
+    return ct.includes('application/json') ? res.json() : res;
+  }
+
+  /* ---------------- format ---------------- */
+  const timeFmt = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
+  const dayFmt = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
+  function timeText(ts) { return timeFmt.format(new Date(ts)); }
+  function dayKey(ts) { const d = new Date(ts); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+  function dayText(ts) {
+    const now = new Date();
+    const d = new Date(ts);
+    const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((startOf(now) - startOf(d)) / 86400000);
+    if (diff === 0) return 'النهاردة';
+    if (diff === 1) return 'امبارح';
+    return dayFmt.format(d);
+  }
+  function durText(sec) {
+    const s = Math.max(0, Math.round(sec || 0));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  function toast(msg, ms = 2600) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toast._id);
+    toast._id = setTimeout(() => (t.hidden = true), ms);
+  }
+
+  /* ---------------- media cache ---------------- */
+  const mediaCache = new Map();
+  function mediaURL(id) {
+    if (mediaCache.has(id)) return mediaCache.get(id);
+    const p = api('/api/media/' + encodeURIComponent(id))
+      .then((r) => r.blob())
+      .then((b) => URL.createObjectURL(b))
+      .catch(() => null);
+    mediaCache.set(id, p);
+    return p;
+  }
+  const avatarCache = new Map();
+  function avatarURL(slot, force) {
+    if (!force && avatarCache.has(slot)) return avatarCache.get(slot);
+    const p = api('/api/avatar/' + slot)
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => (b ? URL.createObjectURL(b) : null))
+      .catch(() => null);
+    avatarCache.set(slot, p);
+    return p;
+  }
+
+  /* ---------------- auth ---------------- */
+  function authMsg(text) { $('#auth-msg').textContent = text || ''; }
+
+  function showAuth(mode) {
+    $('#chat-view').hidden = true;
+    $('#auth-view').hidden = false;
+    const reg = mode === 'register';
+    $('#login-form').hidden = reg;
+    $('#register-form').hidden = !reg;
+    $('#toggle-mode').textContent = reg ? 'عندي حساب بالفعل' : 'معايا كود دعوة';
+    if (!S.registrationOpen && !reg) $('#toggle-mode').hidden = true;
+    else $('#toggle-mode').hidden = false;
+    authMsg('');
+  }
+
+  async function boot() {
+    try {
+      const info = await api('/api/info');
+      S.registrationOpen = !!info.open;
+    } catch {}
+    if (S.token) {
+      try {
+        const st = await api('/api/state');
+        enterChat(st);
+        return;
+      } catch (e) {
+        if (e.message !== 'auth') { /* network: still show auth */ }
+      }
+    }
+    showAuth(S.registrationOpen ? 'register' : 'login');
+  }
+
+  async function doLogin(e) {
+    e.preventDefault();
+    const handle = $('#login-handle').value.trim();
+    const pass = $('#login-pass').value;
+    if (!handle || !pass) return;
+    const btn = $('#login-form button');
+    btn.disabled = true;
+    authMsg('');
+    try {
+      const { token, me } = await api('/api/login', { method: 'POST', body: { handle, password: pass } });
+      S.token = token;
+      localStorage.setItem(LS_TOKEN, token);
+      const st = await api('/api/state');
+      enterChat(st);
+    } catch (err) {
+      authMsg(err.status === 429 ? 'محاولات كتير، استنى شوية' : 'الاسم أو الباسورد غلط');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function doRegister(e) {
+    e.preventDefault();
+    const handle = $('#reg-handle').value.trim();
+    const code = $('#reg-code').value.trim();
+    const pass = $('#reg-pass').value;
+    const btn = $('#register-form button');
+    btn.disabled = true;
+    authMsg('');
+    try {
+      const { token } = await api('/api/register', { method: 'POST', body: { handle, code, password: pass } });
+      S.token = token;
+      localStorage.setItem(LS_TOKEN, token);
+      const st = await api('/api/state');
+      enterChat(st);
+      toast('أهلاً بيك 🤍');
+    } catch (err) {
+      const map = {
+        code: 'الكود مش صح',
+        code_used: 'الكود ده اتستخدم قبل كده',
+        closed: 'الحسابين اتسجلوا خلاص، مفيش مكان تالت',
+        handle_taken: 'الاسم ده محجوز',
+        fields: 'كمّل البيانات (الباسورد 6 حروف على الأقل)',
+        rate: 'محاولات كتير، استنى شوية'
+      };
+      authMsg(map[err.code] || 'حصلت مشكلة، جرّب تاني');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function enterChat(st) {
+    S.me = st.me;
+    S.other = st.other;
+    S.online = st.online || [];
+    S.lastReadId = st.last_read_id || 0;
+    S.otherReadId = st.other_last_read_id || 0;
+    $('#auth-view').hidden = true;
+    $('#chat-view').hidden = false;
+    paintPeer();
+    paintMe();
+    setPresence();
+    loadMessages().then(() => {
+      connect();
+      markRead();
+    });
+  }
+
+  function signOut(silent) {
+    if (!silent && S.token) api('/api/logout', { method: 'POST' }).catch(() => {});
+    S.token = '';
+    localStorage.removeItem(LS_TOKEN);
+    if (S.ws) { try { S.ws.close(); } catch {} }
+    S.ws = null;
+    S.msgs = [];
+    S.byId.clear();
+    $('#messages-inner').innerHTML = '';
+    showAuth('login');
+    if (!silent) toast('خرجت من الحساب');
+  }
+
+  /* ---------------- header ---------------- */
+  function initial(name) { return (name || '؟').trim().charAt(0); }
+
+  function paintPeer() {
+    const name = S.other ? S.other.display : 'لسه مسجلش';
+    $('#peer-name').textContent = name;
+    const av = $('#peer-avatar');
+    av.textContent = initial(name);
+    if (S.other && S.other.avatar_id) {
+      avatarURL(S.other.slot, true).then((u) => {
+        if (!u) return;
+        av.style.backgroundImage = 'url(' + u + ')';
+        av.style.backgroundSize = 'cover';
+        av.style.backgroundPosition = 'center';
+        av.textContent = '';
+      });
+    } else {
+      av.style.backgroundImage = '';
+      av.textContent = initial(name);
+    }
+    const ca = $('#call-avatar');
+    ca.textContent = initial(name);
+    ca.style.backgroundImage = '';
+    if (S.other && S.other.avatar_id) {
+      avatarURL(S.other.slot, false).then((u) => {
+        if (!u) return;
+        ca.style.backgroundImage = 'url(' + u + ')';
+        ca.style.backgroundSize = 'cover';
+        ca.style.backgroundPosition = 'center';
+        ca.textContent = '';
+      });
+    }
+    $('#call-name').textContent = name;
+  }
+
+  function paintMe() {
+    const av = $('#set-avatar');
+    if (!av) return;
+    const name = S.me ? S.me.display : '';
+    av.textContent = initial(name);
+    if (S.me && S.me.avatar_id) {
+      avatarURL(S.me.slot, true).then((u) => {
+        if (!u) return;
+        av.style.backgroundImage = 'url(' + u + ')';
+        av.style.backgroundSize = 'cover';
+        av.style.backgroundPosition = 'center';
+        av.textContent = '';
+      });
+    } else {
+      av.style.backgroundImage = '';
+      av.textContent = initial(name);
+    }
+  }
+
+  function setPresence() {
+    const on = S.other && S.online.includes(S.other.slot);
+    const n = $('#peer-status');
+    n.classList.toggle('online', !!on);
+    n.textContent = on ? 'متصل دلوقتي' : (S.other ? 'مش متصل' : 'لسه مسجلش');
+  }
+
+  /* ---------------- messages ---------------- */
+  async function loadMessages() {
+    try {
+      const { messages } = await api('/api/messages?limit=50');
+      S.msgs = [];
+      S.byId.clear();
+      $('#messages-inner').innerHTML = '';
+      if (!messages.length) {
+        const empty = el('div', 'empty');
+        empty.append(el('div', 'big', 'لسه مفيش كلام'));
+        empty.append(el('div', 'small', 'ابعت أول رسالة، والباقي هييجي لوحده.'));
+        $('#messages-inner').append(empty);
+        return;
+      }
+      let lastDay = '';
+      let unreadShown = false;
+      const inner = $('#messages-inner');
+      for (const m of messages) {
+        const dk = dayKey(m.created_at);
+        if (dk !== lastDay) {
+          inner.append(daySep(m.created_at));
+          lastDay = dk;
+        }
+        if (!unreadShown && S.lastReadId && m.id > S.lastReadId && m.slot !== S.me.slot) {
+          inner.append(unreadDivider());
+          unreadShown = true;
+        }
+        addMessage(m, false);
+      }
+      scrollToBottom(true);
+      ackIncoming(messages);
+    } catch (e) {
+      toast('مش قادر يجيب الرسايل');
+    }
+  }
+
+  function ackIncoming(list) {
+    const ids = list.filter((m) => m.slot !== S.me.slot && !m.delivered_at).map((m) => m.id);
+    if (ids.length) wsSend({ type: 'delivered', ids });
+  }
+
+  function daySep(ts) {
+    const d = el('div', 'day');
+    d.append(el('span', null, dayText(ts)));
+    return d;
+  }
+  function unreadDivider() {
+    const d = el('div', 'unread');
+    d.append(el('span', null, 'رسايل جديدة'));
+    return d;
+  }
+
+  function addMessage(m, animate) {
+    if (S.byId.has(m.id)) return S.byId.get(m.id);
+    S.msgs.push(m);
+    S.byId.set(m.id, m);
+    const node = messageNode(m);
+    m._node = node;
+    const inner = $('#messages-inner');
+    const emptyNode = inner.querySelector('.empty');
+    if (emptyNode) emptyNode.remove();
+    const stick = nearBottom();
+    inner.append(node);
+    if (animate !== false && stick) scrollToBottom();
+    return m;
+  }
+
+  function nearBottom() {
+    const box = $('#messages');
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  }
+  function scrollToBottom(instant) {
+    const box = $('#messages');
+    if (instant) box.style.scrollBehavior = 'auto';
+    box.scrollTop = box.scrollHeight;
+    if (instant) requestAnimationFrame(() => (box.style.scrollBehavior = ''));
+  }
+
+  function ticksNode(m) {
+    const own = m.slot === S.me.slot;
+    if (!own) return null;
+    const read = S.otherReadId >= m.id;
+    const delivered = read || !!m.delivered_at;
+    const span = el('span', 'ticks' + (read ? ' read' : ''));
+    span.innerHTML = delivered ? SVG_TICKS : SVG_TICK;
+    return span;
+  }
+
+  function messageNode(m) {
+    const own = m.slot === S.me.slot;
+    const row = el('div', 'row ' + (own ? 'own' : 'other'));
+    const bubble = el('div', 'bubble');
+    if (m.pending) bubble.classList.add('pending');
+
+    if (m.kind === 'text') {
+      bubble.append(el('span', 'txt', m.body || ''));
+    } else if (m.kind === 'image') {
+      bubble.classList.add('media');
+      const img = el('img', 'photo');
+      img.alt = 'صورة';
+      img.decoding = 'async';
+      bubble.append(img);
+      mediaURL(m.media_id).then((u) => { if (u) img.src = u; });
+      img.addEventListener('click', () => openLightbox(img.src));
+    } else if (m.kind === 'voice') {
+      bubble.append(voiceNode(m, own));
+    }
+
+    const meta = el('div', 'meta');
+    meta.append(el('span', null, m.pending ? '…' : timeText(m.created_at)));
+    const t = ticksNode(m);
+    if (t) meta.append(t);
+    bubble.append(meta);
+    row.append(bubble);
+    return row;
+  }
+
+  function voiceNode(m, own) {
+    const wrap = el('div', 'voice');
+    const btn = el('button');
+    btn.type = 'button';
+    btn.innerHTML = SVG_PLAY;
+    const bar = el('div', 'bar');
+    const fill = el('i');
+    bar.append(fill);
+    const dur = el('span', 'dur', durText(m.duration || 0));
+    wrap.append(btn, bar, dur);
+
+    let audio = null;
+    let raf = null;
+    const reset = () => {
+      btn.innerHTML = SVG_PLAY;
+      fill.style.width = '0%';
+      if (raf) cancelAnimationFrame(raf);
+    };
+    const tick = () => {
+      if (!audio) return;
+      const d = audio.duration && isFinite(audio.duration) ? audio.duration : m.duration || 1;
+      fill.style.width = Math.min(100, (audio.currentTime / d) * 100) + '%';
+      if (!audio.paused) raf = requestAnimationFrame(tick);
+    };
+    btn.addEventListener('click', async () => {
+      if (!audio) {
+        const u = await mediaURL(m.media_id);
+        if (!u) return toast('الصوت مش متاح');
+        audio = new Audio(u);
+        audio.preload = 'auto';
+        audio.addEventListener('ended', reset);
+        audio.addEventListener('pause', () => { btn.innerHTML = SVG_PLAY; });
+        audio.addEventListener('play', () => { btn.innerHTML = SVG_PAUSE; tick(); });
+      }
+      if (audio.paused) {
+        document.querySelectorAll('audio').forEach((a) => a !== audio && a.pause());
+        audio.play().catch(() => toast('مش قادر يشغل الصوت'));
+      } else {
+        audio.pause();
+      }
+    });
+    return wrap;
+  }
+
+  function openLightbox(src) {
+    if (!src) return;
+    const box = el('div');
+    box.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(20,10,14,.94);display:grid;place-items:center;padding:16px;animation:fade .18s both';
+    const img = el('img');
+    img.src = src;
+    img.style.cssText = 'max-width:100%;max-height:100%;border-radius:14px;object-fit:contain';
+    box.append(img);
+    box.addEventListener('click', () => box.remove());
+    document.body.append(box);
+  }
+
+  /* ---------------- websocket ---------------- */
+  function wsSend(obj) {
+    if (S.ws && S.wsOpen) {
+      try { S.ws.send(JSON.stringify(obj)); } catch {}
+    }
+  }
+  function backoff() {
+    S.retry = Math.min(S.retry + 1, 6);
+    return Math.min(1000 * Math.pow(1.7, S.retry), 15000);
+  }
+  async function connect() {
+    if (!S.token || S.ws) return;
+    try {
+      const { ticket } = await api('/api/ticket', { method: 'POST' });
+      const ws = new WebSocket(API_BASE.replace('https://', 'wss://') + '/api/ws?t=' + encodeURIComponent(ticket));
+      S.ws = ws;
+      ws.onopen = () => {
+        S.wsOpen = true;
+        S.retry = 0;
+        clearInterval(S.hb);
+        S.hb = setInterval(() => wsSend({ type: 'ping' }), 25000);
+        catchUp();
+      };
+      ws.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        onWS(msg);
+      };
+      ws.onclose = () => {
+        S.wsOpen = false;
+        S.ws = null;
+        clearInterval(S.hb);
+        setPresence();
+        if (S.token) setTimeout(connect, backoff());
+      };
+      ws.onerror = () => {};
+    } catch (e) {
+      if (S.token) setTimeout(connect, backoff());
+    }
+  }
+
+  async function catchUp() {
+    const last = S.msgs.length ? S.msgs[S.msgs.length - 1].id : 0;
+    if (!last || typeof last !== 'number') return;
+    try {
+      const { messages } = await api('/api/messages?after=' + last + '&limit=100');
+      for (const m of messages) {
+        if (!S.byId.has(m.id)) {
+          addMessage(m);
+          if (m.slot !== S.me.slot) markRead();
+        }
+      }
+      ackIncoming(messages);
+    } catch {}
+  }
+
+  function onWS(msg) {
+    switch (msg.type) {
+      case 'ready':
+        S.online = msg.online || [];
+        setPresence();
+        break;
+      case 'presence':
+        S.online = msg.online || [];
+        setPresence();
+        break;
+      case 'message': {
+        const m = msg.message;
+        if (S.byId.has(m.id)) return;
+        addMessage(m);
+        if (m.slot !== S.me.slot) {
+          wsSend({ type: 'delivered', ids: [m.id] });
+          if (document.visibilityState === 'visible') markRead();
+          else { S.unread++; document.title = '(' + S.unread + ') Chat Love'; }
+        }
+        break;
+      }
+      case 'delivered': {
+        for (const id of msg.ids || []) {
+          const m = S.byId.get(id);
+          if (m) {
+            m.delivered_at = msg.at || Date.now();
+            if (m._node) refreshMeta(m);
+          }
+        }
+        break;
+      }
+      case 'read':
+        S.otherReadId = Math.max(S.otherReadId, msg.id || 0);
+        S.msgs.forEach((m) => { if (m.slot === S.me.slot && m._node) refreshMeta(m); });
+        break;
+      case 'typing':
+        if (msg.slot !== S.me.slot) showTyping(!!msg.on);
+        break;
+      case 'accounts':
+        refreshState();
+        break;
+      case 'call':
+        onCallMessage(msg);
+        break;
+    }
+  }
+
+  function refreshMeta(m) {
+    const meta = m._node && m._node.querySelector('.meta');
+    if (!meta) return;
+    const old = meta.querySelector('.ticks');
+    const t = ticksNode(m);
+    if (old && t) meta.replaceChild(t, old);
+    else if (!old && t) meta.append(t);
+  }
+
+  async function refreshState() {
+    try {
+      const st = await api('/api/state');
+      S.me = st.me;
+      S.other = st.other;
+      S.online = st.online || [];
+      paintPeer();
+      paintMe();
+      setPresence();
+    } catch {}
+  }
+
+  function showTyping(on) {
+    const box = $('#typing');
+    if (on) {
+      box.hidden = false;
+      $('#typing-text').textContent = (S.other ? S.other.display : '') + ' بيكتب…';
+      clearTimeout(S.peerTypingTimer);
+      S.peerTypingTimer = setTimeout(() => (box.hidden = true), 3500);
+    } else {
+      box.hidden = true;
+    }
+  }
+
+  let readTimer = null;
+  function markRead() {
+    const last = S.msgs.length ? S.msgs[S.msgs.length - 1].id : 0;
+    if (!last || typeof last !== 'number' || last <= S.lastReadId) return;
+    S.lastReadId = last;
+    S.unread = 0;
+    document.title = 'Chat Love';
+    clearTimeout(readTimer);
+    readTimer = setTimeout(() => {
+      api('/api/read', { method: 'POST', body: { id: last } }).catch(() => {});
+    }, 350);
+  }
+
+  /* ---------------- composer ---------------- */
+  function autosize() {
+    const t = $('#input');
+    t.style.height = 'auto';
+    t.style.height = Math.min(t.scrollHeight, 118) + 'px';
+  }
+  function refreshComposer() {
+    const has = $('#input').value.trim().length > 0;
+    $('#btn-send').hidden = !has;
+    $('#btn-mic').hidden = has;
+  }
+
+  function sendTyping() {
+    const now = Date.now();
+    if (now - S.typingSentAt > 1800) {
+      S.typingSentAt = now;
+      wsSend({ type: 'typing', on: true });
+    }
+    clearTimeout(S.typingStop);
+    S.typingStop = setTimeout(() => wsSend({ type: 'typing', on: false }), 2200);
+  }
+
+  async function sendText() {
+    const input = $('#input');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    autosize();
+    refreshComposer();
+    wsSend({ type: 'typing', on: false });
+
+    const tmp = { id: 'tmp' + ++S.tmp, slot: S.me.slot, kind: 'text', body: text, created_at: Date.now(), pending: true };
+    const node = messageNode(tmp);
+    tmp._node = node;
+    $('#messages-inner').append(node);
+    scrollToBottom();
+
+    try {
+      const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'text', body: text } });
+      node.remove();
+      if (!S.byId.has(message.id)) addMessage(message);
+    } catch (e) {
+      node.querySelector('.meta span').textContent = 'مبعتتش';
+      node.style.opacity = '.6';
+      toast('الرسالة مبعتتش، جرّب تاني');
+    }
+  }
+
+  async function sendBlob(kind, blob, extra) {
+    const up = await api('/api/upload', { method: 'POST', raw: blob, contentType: blob.type || 'application/octet-stream' });
+    const { message } = await api('/api/messages', { method: 'POST', body: { kind, media_id: up.id, duration: extra && extra.duration } });
+    if (!S.byId.has(message.id)) addMessage(message);
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    try {
+      const blob = await compressImage(file);
+      await sendBlob('image', blob);
+    } catch (e) {
+      toast('الصورة مبعتتش');
+    }
+  }
+
+  async function compressImage(file) {
+    const bitmap = await createImageBitmap(file);
+    const max = 1500;
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    const w = Math.round(bitmap.width * scale);
+    const h = Math.round(bitmap.height * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.82));
+    if (!blob) throw new Error('no blob');
+    return new File([blob], 'photo.jpg', { type: 'image/jpeg' });
+  }
+
+  /* ---------------- voice notes ---------------- */
+  const rec = { mr: null, chunks: [], stream: null, startAt: 0, timer: null, wave: null };
+
+  async function startRecording() {
+    try {
+      rec.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      return toast('الميكروفون مش مسموح');
+    }
+    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    const mime = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+    rec.chunks = [];
+    rec.mr = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
+    rec.mr.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+    rec.mr.start(250);
+    rec.startAt = Date.now();
+    $('#recording').hidden = false;
+    $('#btn-mic').classList.add('rec');
+    $('#rec-wave').innerHTML = '';
+    for (let i = 0; i < 22; i++) {
+      const b = el('i');
+      b.style.animationDelay = (i * 0.06).toFixed(2) + 's';
+      b.style.animationDuration = (0.7 + Math.random() * 0.6).toFixed(2) + 's';
+      $('#rec-wave').append(b);
+    }
+    rec.timer = setInterval(() => {
+      const sec = (Date.now() - rec.startAt) / 1000;
+      $('#rec-time').textContent = durText(sec);
+      if (sec > 300) stopRecording(true);
+    }, 200);
+  }
+
+  async function stopRecording(send) {
+    if (!rec.mr) return;
+    const duration = (Date.now() - rec.startAt) / 1000;
+    const mr = rec.mr;
+    const done = new Promise((res) => { mr.onstop = res; });
+    try { mr.stop(); } catch {}
+    await done;
+    clearInterval(rec.timer);
+    rec.timer = null;
+    rec.stream.getTracks().forEach((t) => t.stop());
+    const type = mr.mimeType || 'audio/webm';
+    const blob = new Blob(rec.chunks, { type });
+    rec.mr = null;
+    rec.stream = null;
+    rec.chunks = [];
+    $('#recording').hidden = true;
+    $('#btn-mic').classList.remove('rec');
+    if (!send || duration < 0.6) return;
+    try {
+      await sendBlob('voice', blob, { duration });
+    } catch (e) {
+      toast('التسجيل مبعتش');
+    }
+  }
+
+  /* ---------------- calls ---------------- */
+  const ICE_CONFIG = {
+    iceServers: [
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+      {
+        urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'],
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      }
+    ],
+    iceCandidatePoolSize: 4,
+    bundlePolicy: 'max-bundle'
+  };
+
+  const call = {
+    state: 'idle',
+    role: null,
+    pc: null,
+    local: null,
+    remote: null,
+    pendingIce: [],
+    pendingOffer: null,
+    muted: false,
+    startedAt: 0,
+    tickId: null,
+    statId: null,
+    ringId: null,
+    restartId: null,
+    restarts: 0,
+    lastPackets: null,
+    silentSince: 0
+  };
+
+  function setCallState(state, text) {
+    call.state = state;
+    const status = $('#call-status');
+    const labels = {
+      outgoing: 'بيرن…',
+      incoming: 'مكالمة جاية',
+      connecting: 'بيوصل…',
+      connected: 'المكالمة شغالة',
+      reconnecting: 'الشبكة بتقطع… بيحاول يرجع',
+      failed: text || 'المكالمة مقفلت',
+      ended: text || 'المكالمة قفلت'
+    };
+    status.textContent = text || labels[state] || '';
+    const active = state === 'connected';
+    $('#call-mute').hidden = !(active || state === 'reconnecting' || state === 'connecting');
+    $('#call-accept').hidden = state !== 'incoming';
+    $('#call-timer').hidden = !(active || state === 'reconnecting');
+    $('#call-quality').hidden = !active;
+  }
+
+  function showCall() {
+    $('#call-overlay').hidden = false;
+    paintPeer();
+  }
+  function hideCall() {
+    $('#call-overlay').hidden = true;
+    $('#call-quality').hidden = true;
+    $('#call-timer').hidden = true;
+  }
+
+  async function getMic() {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      video: false
+    });
+  }
+
+  function newPC() {
+    const pc = new RTCPeerConnection(ICE_CONFIG);
+    pc.onicecandidate = (e) => {
+      if (e.candidate) wsSend({ type: 'call', action: 'ice', payload: e.candidate.toJSON() });
+    };
+    pc.ontrack = (e) => {
+      call.remote = e.streams[0];
+      const audio = $('#remote-audio');
+      audio.srcObject = call.remote;
+      audio.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      if (st === 'connected') {
+        call.restarts = 0;
+        clearTimeout(call.restartId);
+        setCallState('connected');
+        startCallTimer();
+        startStats();
+      } else if (st === 'disconnected') {
+        if (call.state === 'connected') {
+          setCallState('reconnecting');
+          scheduleRestart();
+        }
+      } else if (st === 'failed') {
+        attemptRestart(true);
+      }
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed') attemptRestart(true);
+    };
+    call.pc = pc;
+    return pc;
+  }
+
+  function flushIce() {
+    if (!call.pc || !call.pc.remoteDescription) return;
+    for (const c of call.pendingIce.splice(0)) {
+      call.pc.addIceCandidate(c).catch(() => {});
+    }
+  }
+
+  async function startCall() {
+    if (call.state !== 'idle') return;
+    if (!S.other) return toast('لسه مفيش حساب تاني');
+    if (!S.online.includes(S.other.slot)) toast('مش متصل دلوقتي، هنجرب برضه');
+    call.role = 'caller';
+    call.restarts = 0;
+    setCallState('outgoing');
+    showCall();
+    try {
+      call.local = await getMic();
+    } catch (e) {
+      hideCall();
+      setCallState('idle');
+      return toast('الميكروفون مش مسموح');
+    }
+    const pc = newPC();
+    call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
+    const offer = await pc.createOffer({ offerToReceiveAudio: true });
+    await pc.setLocalDescription(offer);
+    wsSend({ type: 'call', action: 'offer', payload: { sdp: pc.localDescription.sdp, type: 'offer' } });
+    clearTimeout(call.ringId);
+    call.ringId = setTimeout(() => {
+      if (call.state === 'outgoing') endCall('failed', 'محدش رد');
+    }, 45000);
+  }
+
+  async function acceptCall() {
+    if (call.state !== 'incoming' || !call.pendingOffer) return;
+    clearTimeout(call.ringId);
+    setCallState('connecting');
+    try {
+      call.local = await getMic();
+    } catch (e) {
+      wsSend({ type: 'call', action: 'decline' });
+      cleanupCall();
+      return toast('الميكروفون مش مسموح');
+    }
+    const pc = newPC();
+    call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
+    await pc.setRemoteDescription({ type: 'offer', sdp: call.pendingOffer.sdp });
+    flushIce();
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    wsSend({ type: 'call', action: 'answer', payload: { sdp: pc.localDescription.sdp, type: 'answer' } });
+    call.pendingOffer = null;
+  }
+
+  function declineCall() {
+    wsSend({ type: 'call', action: 'decline' });
+    cleanupCall();
+    toast('رفضت المكالمة');
+  }
+
+  function scheduleRestart() {
+    clearTimeout(call.restartId);
+    call.restartId = setTimeout(() => {
+      if (call.state === 'reconnecting') attemptRestart(false);
+    }, 3500);
+  }
+
+  async function attemptRestart(force) {
+    if (call.role !== 'caller' || !call.pc) return;
+    if (call.restarts >= 3) {
+      endCall('failed', 'المكالمة مش عايزة توصل');
+      return;
+    }
+    call.restarts++;
+    if (call.state === 'connected' && !force) return;
+    setCallState('reconnecting');
+    try {
+      const offer = await call.pc.createOffer({ iceRestart: true });
+      await call.pc.setLocalDescription(offer);
+      wsSend({ type: 'call', action: 'offer', payload: { sdp: call.pc.localDescription.sdp, type: 'offer', restart: true } });
+      scheduleRestart();
+    } catch (e) {
+      endCall('failed', 'المكالمة قفلت');
+    }
+  }
+
+  async function onCallMessage(msg) {
+    const action = msg.action;
+    if (action === 'offer') {
+      const payload = msg.payload || {};
+      if (payload.restart) {
+        if (!call.pc || !call.pc.remoteDescription) return;
+        try {
+          await call.pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
+          flushIce();
+          const answer = await call.pc.createAnswer();
+          await call.pc.setLocalDescription(answer);
+          wsSend({ type: 'call', action: 'answer', payload: { sdp: call.pc.localDescription.sdp, type: 'answer' } });
+          setCallState('reconnecting');
+        } catch (e) {}
+        return;
+      }
+      if (call.state !== 'idle') {
+        if (call.state !== 'incoming') wsSend({ type: 'call', action: 'busy' });
+        return;
+      }
+      call.role = 'callee';
+      call.pendingOffer = payload;
+      setCallState('incoming');
+      showCall();
+      if (navigator.vibrate) navigator.vibrate([400, 250, 400, 250, 400]);
+      clearTimeout(call.ringId);
+      call.ringId = setTimeout(() => {
+        if (call.state === 'incoming') {
+          wsSend({ type: 'call', action: 'decline' });
+          cleanupCall();
+        }
+      }, 45000);
+      return;
+    }
+    if (action === 'answer') {
+      if (!call.pc) return;
+      clearTimeout(call.ringId);
+      setCallState('connecting');
+      try {
+        await call.pc.setRemoteDescription({ type: 'answer', sdp: (msg.payload || {}).sdp });
+        flushIce();
+      } catch (e) {}
+      return;
+    }
+    if (action === 'ice') {
+      if (!msg.payload) return;
+      if (call.pc && call.pc.remoteDescription) call.pc.addIceCandidate(msg.payload).catch(() => {});
+      else call.pendingIce.push(msg.payload);
+      return;
+    }
+    if (action === 'decline') {
+      if (call.state !== 'idle') {
+        cleanupCall();
+        toast('مردش على المكالمة');
+      }
+      return;
+    }
+    if (action === 'busy') {
+      if (call.state === 'outgoing' || call.state === 'connecting') {
+        cleanupCall();
+        toast('مشغول في مكالمة تانية');
+      }
+      return;
+    }
+    if (action === 'end') {
+      if (call.state !== 'idle') {
+        cleanupCall();
+        toast('المكالمة قفلت');
+      }
+      return;
+    }
+    if (action === 'unavailable') {
+      cleanupCall();
+      toast('مش متصل دلوقتي');
+    }
+  }
+
+  function startCallTimer() {
+    clearInterval(call.tickId);
+    call.startedAt = Date.now();
+    const box = $('#call-timer');
+    box.hidden = false;
+    box.textContent = '0:00';
+    call.tickId = setInterval(() => {
+      box.textContent = durText((Date.now() - call.startedAt) / 1000);
+    }, 500);
+  }
+
+  function startStats() {
+    clearInterval(call.statId);
+    call.lastPackets = null;
+    call.statId = setInterval(async () => {
+      if (!call.pc || call.pc.connectionState !== 'connected') return;
+      let report;
+      try { report = await call.pc.getStats(); } catch { return; }
+      let inbound = null;
+      let pair = null;
+      report.forEach((r) => {
+        if (r.type === 'inbound-rtp' && r.kind === 'audio') inbound = r;
+        if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) pair = r;
+      });
+      const box = $('#call-quality');
+      if (!inbound) { box.hidden = true; return; }
+      const now = { lost: inbound.packetsLost || 0, recv: inbound.packetsReceived || 0, at: Date.now() };
+      let label = 'الصوت واضح';
+      let warn = false;
+      if (call.lastPackets) {
+        const dl = now.lost - call.lastPackets.lost;
+        const dr = now.recv - call.lastPackets.recv;
+        const ratio = dr + dl > 0 ? dl / (dr + dl) : 0;
+        if (dr === 0 && now.recv === call.lastPackets.recv) {
+          if (!call.silentSince) call.silentSince = Date.now();
+          if (Date.now() - call.silentSince > 5000) { label = 'مفيش صوت واصل'; warn = true; }
+        } else {
+          call.silentSince = 0;
+        }
+        if (ratio > 0.08) { label = 'الشبكة ضعيفة'; warn = true; }
+        else if (ratio > 0.02) { label = 'الصوت متوسط'; warn = true; }
+      }
+      if (pair && pair.currentRoundTripTime > 0.6) { label = 'الشبكة بطيئة'; warn = true; }
+      call.lastPackets = now;
+      box.hidden = false;
+      box.textContent = label;
+      box.classList.toggle('warn', warn);
+    }, 3000);
+  }
+
+  function toggleMute() {
+    if (!call.local) return;
+    call.muted = !call.muted;
+    call.local.getAudioTracks().forEach((t) => (t.enabled = !call.muted));
+    const btn = $('#call-mute');
+    btn.classList.toggle('off', call.muted);
+    toast(call.muted ? 'الميكروفون مكتوم' : 'الميكروفون رجع');
+  }
+
+  function endCall(stateText, msg) {
+    wsSend({ type: 'call', action: 'end' });
+    cleanupCall();
+    if (msg) toast(msg);
+  }
+
+  function cleanupCall() {
+    clearTimeout(call.ringId);
+    clearTimeout(call.restartId);
+    clearInterval(call.tickId);
+    clearInterval(call.statId);
+    if (call.local) call.local.getTracks().forEach((t) => t.stop());
+    if (call.pc) { try { call.pc.close(); } catch {} }
+    const audio = $('#remote-audio');
+    audio.srcObject = null;
+    Object.assign(call, {
+      state: 'idle',
+      role: null,
+      pc: null,
+      local: null,
+      remote: null,
+      pendingIce: [],
+      pendingOffer: null,
+      muted: false,
+      restarts: 0,
+      lastPackets: null,
+      silentSince: 0
+    });
+    $('#call-mute').classList.remove('off');
+    hideCall();
+  }
+
+  /* ---------------- settings ---------------- */
+  function openSettings() {
+    $('#settings').hidden = false;
+    $('#set-name').value = S.me ? S.me.display : '';
+    paintMe();
+  }
+  function closeSettings() { $('#settings').hidden = true; }
+
+  async function saveName() {
+    const name = $('#set-name').value.trim();
+    if (!name) return;
+    try {
+      await api('/api/profile', { method: 'POST', body: { display: name } });
+      S.me.display = name;
+      paintMe();
+      toast('الاسم اتغير');
+    } catch {
+      toast('مش قادر يغير الاسم');
+    }
+  }
+
+  async function savePassword() {
+    const cur = $('#set-cur').value;
+    const next = $('#set-new').value;
+    if (!cur || next.length < 6) return toast('الباسورد الجديد 6 حروف على الأقل');
+    try {
+      const { token } = await api('/api/password', { method: 'POST', body: { current: cur, next } });
+      S.token = token;
+      localStorage.setItem(LS_TOKEN, token);
+      $('#set-cur').value = '';
+      $('#set-new').value = '';
+      toast('الباسورد اتغير');
+    } catch {
+      toast('الباسورد الحالي غلط');
+    }
+  }
+
+  async function uploadAvatar(file) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const size = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const s = Math.min(bitmap.width, bitmap.height);
+      ctx.drawImage(bitmap, (bitmap.width - s) / 2, (bitmap.height - s) / 2, s, s, 0, 0, size, size);
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.86));
+      await api('/api/avatar', { method: 'POST', raw: blob, contentType: 'image/jpeg' });
+      const st = await api('/api/state');
+      S.me = st.me;
+      S.other = st.other;
+      paintMe();
+      toast('الصورة اتغيرت');
+    } catch (e) {
+      toast('الصورة مرفوعتش');
+    }
+  }
+
+  /* ---------------- wire up ---------------- */
+  function wire() {
+    $('#login-form').addEventListener('submit', doLogin);
+    $('#register-form').addEventListener('submit', doRegister);
+    $('#toggle-mode').addEventListener('click', () => {
+      const regShown = !$('#register-form').hidden;
+      showAuth(regShown ? 'login' : 'register');
+    });
+
+    const input = $('#input');
+    input.addEventListener('input', () => { autosize(); refreshComposer(); sendTyping(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
+    });
+    $('#btn-send').addEventListener('click', sendText);
+
+    $('#btn-attach').addEventListener('click', () => $('#file-input').click());
+    $('#file-input').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) handleFile(f);
+    });
+
+    $('#btn-mic').addEventListener('click', () => {
+      if (rec.mr) stopRecording(true);
+      else startRecording();
+    });
+    $('#rec-stop').addEventListener('click', () => stopRecording(true));
+    $('#rec-cancel').addEventListener('click', () => stopRecording(false));
+
+    $('#btn-settings').addEventListener('click', openSettings);
+    $('#peer-avatar').addEventListener('click', openSettings);
+    $('#settings .sheet-backdrop').addEventListener('click', closeSettings);
+    $('#set-name-save').addEventListener('click', saveName);
+    $('#set-pass-save').addEventListener('click', savePassword);
+    $('#btn-logout').addEventListener('click', () => { closeSettings(); signOut(); });
+    $('#avatar-input').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) uploadAvatar(f);
+    });
+    $('#set-avatar').addEventListener('click', () => {
+      const f = $('#avatar-input');
+      if (f) f.click();
+    });
+
+    $('#btn-call').addEventListener('click', startCall);
+    $('#call-accept').addEventListener('click', acceptCall);
+    $('#call-end').addEventListener('click', () => endCall('ended', null));
+    $('#call-mute').addEventListener('click', toggleMute);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        markRead();
+        if (!S.ws) connect();
+      }
+    });
+
+    const box = $('#messages');
+    box.addEventListener('scroll', async () => {
+      if (box.scrollTop > 60 || !S.msgs.length) return;
+      const first = S.msgs[0];
+      if (typeof first.id !== 'number') return;
+      const prevHeight = box.scrollHeight;
+      try {
+        const { messages } = await api('/api/messages?before=' + first.id + '&limit=30');
+        if (!messages.length) return;
+        const inner = $('#messages-inner');
+        let lastDay = '';
+        const nodes = [];
+        for (const m of messages) {
+          if (S.byId.has(m.id)) continue;
+          const dk = dayKey(m.created_at);
+          if (dk !== lastDay) { nodes.push(daySep(m.created_at)); lastDay = dk; }
+          S.msgs.unshift(m);
+          S.byId.set(m.id, m);
+          const n = messageNode(m);
+          m._node = n;
+          nodes.push(n);
+        }
+        const anchor = inner.firstChild;
+        for (const n of nodes) inner.insertBefore(n, anchor);
+        box.scrollTop = box.scrollHeight - prevHeight;
+      } catch {}
+    });
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+
+  wire();
+  boot();
+})();
