@@ -252,9 +252,25 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .call-timer{font-size:14px;color:var(--gold-2);font-variant-numeric:tabular-nums;letter-spacing:.6px;margin-top:6px}
 .call-quality{font-size:11px;margin-top:6px;padding:4px 10px;border-radius:99px;background:rgba(251,243,231,.12);color:rgba(251,243,231,.85)}
 .call-quality.warn{background:rgba(255,138,155,.18);color:#FFC9D1}
-.call-actions{display:flex;gap:20px;align-items:center;margin-top:auto}
-.call-btn{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;transition:transform .12s,background .2s}
-.call-btn svg{width:25px;height:25px}
+.call-actions{display:flex;gap:14px;align-items:flex-start;justify-content:center;margin-top:auto;flex-wrap:wrap}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:60px}
+.ctl .cap{font-size:10.5px;color:rgba(251,243,231,.62);letter-spacing:.2px}
+.call-btn.speaker,.call-btn.hold{background:rgba(251,243,231,.14);color:var(--cream);border:1px solid rgba(251,243,231,.16)}
+.call-btn.speaker.on,.call-btn.hold.on{background:rgba(232,200,154,.9);color:#3A1220;border-color:transparent}
+.call-waiting{
+  position:absolute;top:calc(18px + var(--safe-t));inset-inline:18px;z-index:3;
+  display:flex;flex-direction:column;gap:9px;padding:12px 14px;border-radius:18px;
+  background:rgba(251,243,231,.14);border:1px solid rgba(251,243,231,.25);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  animation:rise .22s both;
+}
+.cw-text{font-size:13px;color:var(--cream);text-align:center}
+.cw-actions{display:flex;gap:9px}
+.cw-btn{flex:1;height:38px;border-radius:12px;font-size:13px;font-weight:700}
+.cw-btn.yes{background:linear-gradient(140deg,#63C88E,#3E9E6C);color:#062413}
+.cw-btn.no{background:rgba(251,243,231,.16);color:var(--cream)}
+.call-btn{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;transition:transform .12s,background .2s}
+.call-btn svg{width:23px;height:23px}
 .call-btn:active{transform:scale(.92)}
 .call-btn.accept{background:linear-gradient(140deg,#63C88E,#3E9E6C);color:#062413;box-shadow:0 14px 30px -14px rgba(99,200,142,.8)}
 .call-btn.accept svg{fill:currentColor;stroke:none}
