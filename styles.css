@@ -466,7 +466,7 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .cl-dur{color:var(--ink-3)}
 .cl-time{color:var(--ink-3);font-size:11px}
 
-.doc-row{display:flex;align-items:center;gap:10px;padding:4px 2px}
+.doc-row{display:flex;align-items:center;gap:10px;padding:4px 2px;text-decoration:none;color:inherit}
 .doc-icon{font-size:22px}
 .doc-meta{display:flex;flex-direction:column}
 .doc-name{font-size:13.5px;font-weight:700;max-width:min(58vw,260px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
