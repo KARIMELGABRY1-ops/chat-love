@@ -1,4 +1,4 @@
-const CACHE = 'chatlove-v5';
+const CACHE = 'chatlove-v6';
 const API = 'https://chat-love.gabaly-platform.workers.dev';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'assets/icon.svg', 'assets/icon-192.png'];
 
@@ -69,7 +69,15 @@ self.addEventListener('push', (e) => {
             const last = await apiGet('/api/messages?limit=1', token);
             const m = last && last.messages && last.messages[last.messages.length - 1];
             if (m && m.slot !== st.me.slot) {
-              body = m.kind === 'text' ? m.body : m.kind === 'image' ? '📷 صورة' : '🎤 رسالة صوتية';
+              body = m.kind === 'text' ? m.body
+              : m.kind === 'image' ? '📷 صورة'
+              : m.kind === 'voice' ? '🎤 رسالة صوتية'
+              : m.kind === 'video' ? '🎥 فيديو'
+              : m.kind === 'sticker' ? 'ستيكر'
+              : m.kind === 'doc' ? '📄 ملف'
+              : m.kind === 'location' ? '📍 موقع'
+              : m.kind === 'call' ? '📞 مكالمة'
+              : 'رسالة جديدة';
             }
           }
         }
