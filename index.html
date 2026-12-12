@@ -121,16 +121,44 @@
     <div class="call-status" id="call-status">بيرن…</div>
     <div class="call-timer" id="call-timer" hidden>0:00</div>
     <div class="call-quality" id="call-quality" hidden></div>
+    <div id="call-waiting" class="call-waiting" hidden>
+      <div class="cw-text">فيه مكالمة تانية جاية</div>
+      <div class="cw-actions">
+        <button id="call-waiting-decline" class="cw-btn no">رفض</button>
+        <button id="call-waiting-accept" class="cw-btn yes">رد</button>
+      </div>
+    </div>
     <div class="call-actions">
-      <button id="call-accept" class="call-btn accept" hidden aria-label="رد">
-        <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
-      </button>
-      <button id="call-mute" class="call-btn mute" hidden aria-label="كتم">
-        <svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15z"/><path d="M18.5 11.5a6.5 6.5 0 0 1-13 0M12 18v3"/></svg>
-      </button>
-      <button id="call-end" class="call-btn end" aria-label="إنهاء">
-        <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
-      </button>
+      <div class="ctl">
+        <button id="call-mute" class="call-btn mute" hidden aria-label="كتم">
+          <svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15z"/><path d="M18.5 11.5a6.5 6.5 0 0 1-13 0M12 18v3"/><path d="M4 4l16 16"/></svg>
+        </button>
+        <span class="cap">كتم</span>
+      </div>
+      <div class="ctl">
+        <button id="call-speaker" class="call-btn speaker" hidden aria-label="سماعة">
+          <svg viewBox="0 0 24 24"><path d="M4 9v6h3l5 4V5L7 9H4z"/><path d="M16 8.5a4.5 4.5 0 0 1 0 7"/><path d="M18.5 6a8 8 0 0 1 0 12"/></svg>
+        </button>
+        <span class="cap">سماعة</span>
+      </div>
+      <div class="ctl">
+        <button id="call-hold" class="call-btn hold" hidden aria-label="تعليق">
+          <svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+        </button>
+        <span class="cap">تعليق</span>
+      </div>
+      <div class="ctl">
+        <button id="call-accept" class="call-btn accept" hidden aria-label="رد">
+          <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
+        </button>
+        <span class="cap">رد</span>
+      </div>
+      <div class="ctl">
+        <button id="call-end" class="call-btn end" aria-label="إنهاء">
+          <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
+        </button>
+        <span class="cap" id="call-end-label">إنهاء</span>
+      </div>
     </div>
     <p class="call-note">مكالمة صوتية من المتصفح. لو الشبكة قافلة الاتصال المباشر ممكن الصوت ميعديش.</p>
   </div>
