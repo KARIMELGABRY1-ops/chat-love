@@ -552,3 +552,12 @@ html[data-theme="dark"] .missed-banner .mb-go{background:#C4503F}
 .set-extra .btn-soft{margin:0}
 /* keep numbers LTR inside RTL text */
 .voice .dur,.cl-dur,.cl-time,.edited,.meta>span{direction:ltr;unicode-bidi:isolate}
+
+/* ================= v14: media download ================= */
+.lightbox{position:fixed;inset:0;z-index:95;background:rgba(18,10,13,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px}
+.lb-bar{position:absolute;top:calc(10px + var(--safe-t));inset-inline:12px;display:flex;justify-content:space-between;gap:8px;z-index:2}
+.lb-btn{padding:9px 16px;border-radius:14px;background:rgba(255,255,255,.16);color:#fff;font-size:13.5px;font-weight:700;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.lb-btn:active{transform:scale(.96)}
+.lb-x{width:42px;padding:0;display:grid;place-items:center;font-size:16px}
+.lb-media{max-width:100%;max-height:78vh;border-radius:16px;object-fit:contain;background:#000}
+.lb-name{position:absolute;bottom:calc(16px + var(--safe-b));color:rgba(255,255,255,.62);font-size:11.5px;direction:ltr;unicode-bidi:isolate;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
