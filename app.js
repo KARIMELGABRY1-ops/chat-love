@@ -691,8 +691,12 @@
       const blob = await fetch(u).then((r) => r.blob());
       const file = new File([blob], name, { type });
       if (isIOS() && navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        return;
+        try {
+          await navigator.share({ files: [file] });
+          return;
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;
+        }
       }
       const url = URL.createObjectURL(file);
       const a = el('a');
