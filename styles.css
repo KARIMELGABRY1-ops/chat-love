@@ -554,7 +554,7 @@ html[data-theme="dark"] .missed-banner .mb-go{background:#C4503F}
 .voice .dur,.cl-dur,.cl-time,.edited,.meta>span{direction:ltr;unicode-bidi:isolate}
 
 /* ================= v14: media download ================= */
-.lightbox{position:fixed;inset:0;z-index:95;background:rgba(18,10,13,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px}
+.lightbox{position:fixed;inset:0;z-index:95;background:#0F090B;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px}
 .lb-bar{position:absolute;top:calc(10px + var(--safe-t));inset-inline:12px;display:flex;justify-content:space-between;gap:8px;z-index:2}
 .lb-btn{padding:9px 16px;border-radius:14px;background:rgba(255,255,255,.16);color:#fff;font-size:13.5px;font-weight:700;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 .lb-btn:active{transform:scale(.96)}
