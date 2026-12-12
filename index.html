@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive,noimageindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#FAF6EF">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Chat Love">
+<title>Chat Love</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"><div class="wash"></div><div class="grain"></div></div>
+
+<!-- ================= AUTH ================= -->
+<section id="auth-view" class="auth">
+  <div class="auth-card">
+    <div class="brandmark">Chat <em>Love</em></div>
+    <div class="rule"><i></i><svg viewBox="0 0 24 24" class="mini-heart" aria-hidden="true"><path d="M12 21s-7.5-4.7-9.3-9A5.2 5.2 0 0 1 12 6.3 5.2 5.2 0 0 1 21.3 12C19.5 16.3 12 21 12 21z"/></svg><i></i></div>
+    <p class="tagline">حاجة بينا إحنا الاتنين وبس</p>
+
+    <form id="login-form" class="form" autocomplete="on">
+      <label class="field">
+        <input id="login-handle" name="username" type="text" autocomplete="username" placeholder=" " required>
+        <span>الاسم</span>
+      </label>
+      <label class="field">
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder=" " required>
+        <span>الباسورد</span>
+      </label>
+      <button class="btn-primary" type="submit"><span>دخول</span></button>
+    </form>
+
+    <form id="register-form" class="form" hidden autocomplete="off">
+      <label class="field">
+        <input id="reg-handle" type="text" autocomplete="username" placeholder=" " required maxlength="24">
+        <span>الاسم اللي هتسجل بيه</span>
+      </label>
+      <label class="field">
+        <input id="reg-code" type="text" autocapitalize="characters" placeholder=" " required>
+        <span>كود الدعوة</span>
+      </label>
+      <label class="field">
+        <input id="reg-pass" type="password" autocomplete="new-password" placeholder=" " required minlength="6">
+        <span>باسورد (6 حروف على الأقل)</span>
+      </label>
+      <button class="btn-primary" type="submit"><span>تسجيل</span></button>
+    </form>
+
+    <button id="toggle-mode" class="link-btn" type="button">معايا كود دعوة</button>
+    <p id="auth-msg" class="auth-msg" role="status"></p>
+  </div>
+  <p class="auth-foot">المكان ده مقفول على حسابين بس.</p>
+</section>
+
+<!-- ================= CHAT ================= -->
+<section id="chat-view" class="chat" hidden>
+  <header class="topbar">
+    <button id="btn-settings" class="icon-btn" aria-label="إعدادات">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.2 14.4a1.5 1.5 0 0 0 .3 1.7l.1.1a1.9 1.9 0 1 1-2.7 2.7l-.1-.1a1.5 1.5 0 0 0-1.7-.3 1.5 1.5 0 0 0-.9 1.4V21a1.9 1.9 0 1 1-3.8 0v-.2a1.5 1.5 0 0 0-1-1.4 1.5 1.5 0 0 0-1.7.3l-.1.1a1.9 1.9 0 1 1-2.7-2.7l.1-.1a1.5 1.5 0 0 0 .3-1.7 1.5 1.5 0 0 0-1.4-.9H3a1.9 1.9 0 1 1 0-3.8h.2a1.5 1.5 0 0 0 1.4-1 1.5 1.5 0 0 0-.3-1.7l-.1-.1a1.9 1.9 0 1 1 2.7-2.7l.1.1a1.5 1.5 0 0 0 1.7.3H9a1.5 1.5 0 0 0 .9-1.4V3a1.9 1.9 0 1 1 3.8 0v.2a1.5 1.5 0 0 0 .9 1.4 1.5 1.5 0 0 0 1.7-.3l.1-.1a1.9 1.9 0 1 1 2.7 2.7l-.1.1a1.5 1.5 0 0 0-.3 1.7V9a1.5 1.5 0 0 0 1.4.9H21a1.9 1.9 0 1 1 0 3.8h-.2a1.5 1.5 0 0 0-1.4.9z"/></svg>
+    </button>
+    <div class="peer">
+      <div class="avatar" id="peer-avatar">ج</div>
+      <div class="peer-text">
+        <div class="peer-name" id="peer-name">—</div>
+        <div class="peer-status" id="peer-status">أوفلاين</div>
+      </div>
+    </div>
+    <button id="btn-call" class="icon-btn" aria-label="مكالمة">
+      <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
+    </button>
+  </header>
+
+  <main id="messages" class="messages">
+    <div id="messages-inner" class="messages-inner"></div>
+  </main>
+
+  <div id="typing" class="typing" hidden><span class="dots"><i></i><i></i><i></i></span><span id="typing-text">بيكتب…</span></div>
+
+  <footer class="composer">
+    <button id="btn-attach" class="icon-btn round" aria-label="صورة">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <div class="input-wrap">
+      <textarea id="input" rows="1" placeholder="اكتب رسالة…" enterkeyhint="send"></textarea>
+    </div>
+    <button id="btn-mic" class="icon-btn round mic" aria-label="تسجيل صوتي">
+      <svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15z"/><path d="M18.5 11.5a6.5 6.5 0 0 1-13 0M12 18v3"/></svg>
+    </button>
+    <button id="btn-send" class="icon-btn round send" aria-label="إرسال" hidden>
+      <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6-7-2z"/></svg>
+    </button>
+  </footer>
+
+  <div id="recording" class="recording" hidden>
+    <button id="rec-cancel" class="rec-btn cancel" aria-label="إلغاء">✕</button>
+    <div class="rec-body">
+      <span class="rec-dot"></span>
+      <span id="rec-time">0:00</span>
+      <div class="rec-wave" id="rec-wave"></div>
+    </div>
+    <button id="rec-stop" class="rec-btn stop" aria-label="إرسال التسجيل">
+      <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6-7-2z"/></svg>
+    </button>
+  </div>
+</section>
+
+<!-- ================= CALL ================= -->
+<div id="call-overlay" class="call-overlay" hidden>
+  <div class="call-bg"></div>
+  <div class="call-inner">
+    <div class="call-avatar" id="call-avatar">ج</div>
+    <div class="call-name" id="call-name">—</div>
+    <div class="call-status" id="call-status">بيرن…</div>
+    <div class="call-timer" id="call-timer" hidden>0:00</div>
+    <div class="call-quality" id="call-quality" hidden></div>
+    <div class="call-actions">
+      <button id="call-accept" class="call-btn accept" hidden aria-label="رد">
+        <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
+      </button>
+      <button id="call-mute" class="call-btn mute" hidden aria-label="كتم">
+        <svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15z"/><path d="M18.5 11.5a6.5 6.5 0 0 1-13 0M12 18v3"/></svg>
+      </button>
+      <button id="call-end" class="call-btn end" aria-label="إنهاء">
+        <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>
+      </button>
+    </div>
+    <p class="call-note">مكالمة صوتية من المتصفح. لو الشبكة قافلة الاتصال المباشر ممكن الصوت ميعديش.</p>
+  </div>
+  <audio id="remote-audio" autoplay playsinline></audio>
+</div>
+
+<!-- ================= SETTINGS ================= -->
+<div id="settings" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop"></div>
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-brand">Chat <em>Love</em></div>
+    <h2>الإعدادات</h2>
+    <div class="avatar-pick">
+      <div class="avatar big" id="set-avatar">؟</div>
+      <div class="avatar-hint">دوس على الصورة تغيّرها</div>
+    </div>
+    <label class="field">
+      <input id="set-name" type="text" maxlength="24" placeholder=" ">
+      <span>اسمك في الشات</span>
+    </label>
+    <button id="set-name-save" class="btn-soft">حفظ الاسم</button>
+
+    <div class="sep"></div>
+    <h3>تغيير الباسورد</h3>
+    <label class="field">
+      <input id="set-cur" type="password" autocomplete="current-password" placeholder=" ">
+      <span>الباسورد الحالي</span>
+    </label>
+    <label class="field">
+      <input id="set-new" type="password" autocomplete="new-password" minlength="6" placeholder=" ">
+      <span>الباسورد الجديد</span>
+    </label>
+    <button id="set-pass-save" class="btn-soft">تغيير</button>
+
+    <div class="sep"></div>
+    <p class="sheet-note">المكالمات صوتية من المتصفح بين الموبايلين على طول. لو واحد فيكم على شبكة قافلة (واي فاي شركة مثلاً) ممكن الصوت ميعديش، والشاشة هتقولك إن المكالمة مش متصلة.</p>
+    <button id="btn-logout" class="btn-ghost">خروج من الحساب</button>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<input id="file-input" type="file" accept="image/*" hidden>
+<input id="avatar-input" type="file" accept="image/*" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>
