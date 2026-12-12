@@ -239,7 +239,7 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 /* ---------- call ---------- */
 .call-overlay{position:fixed;inset:0;z-index:50;display:grid;place-items:center;overflow:hidden}
 .call-bg{position:absolute;inset:0;background:radial-gradient(85% 65% at 50% 0%,#7C2740 0%,#4A1224 45%,#250910 100%)}
-.call-inner{position:relative;display:flex;flex-direction:column;align-items:center;height:100%;width:100%;max-width:460px;padding:calc(46px + var(--safe-t)) 24px calc(92px + var(--safe-b));color:var(--cream)}
+.call-inner{position:relative;display:flex;flex-direction:column;align-items:center;height:100%;width:100%;max-width:460px;padding:calc(40px + var(--safe-t)) 24px calc(124px + var(--safe-b));color:var(--cream)}
 .call-avatar{
   width:112px;height:112px;border-radius:50%;display:grid;place-items:center;margin-top:12px;
   font-size:42px;font-weight:800;color:var(--burgundy);
@@ -278,7 +278,7 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .call-btn.end svg{fill:currentColor;stroke:none}
 .call-btn.mute{background:rgba(251,243,231,.14);color:var(--cream)}
 .call-btn.mute.off{background:rgba(233,112,127,.28);color:#FFC9D1}
-.call-note{position:absolute;bottom:calc(12px + var(--safe-b));inset-inline:26px;text-align:center;font-size:10px;color:rgba(251,243,231,.5);line-height:1.7;margin:0}
+.call-note{position:absolute;bottom:calc(8px + var(--safe-b));inset-inline:22px;text-align:center;font-size:9.5px;color:rgba(251,243,231,.5);line-height:1.7;margin:0}
 
 /* ---------- sheet ---------- */
 .sheet-wrap{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center}
