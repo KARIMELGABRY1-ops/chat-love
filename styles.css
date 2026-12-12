@@ -550,3 +550,5 @@ html[data-theme="dark"] .missed-banner .mb-go{background:#C4503F}
 /* settings extras */
 .set-extra{display:flex;flex-direction:column;gap:8px}
 .set-extra .btn-soft{margin:0}
+/* keep numbers LTR inside RTL text */
+.voice .dur,.cl-dur,.cl-time,.edited,.meta>span{direction:ltr;unicode-bidi:isolate}
