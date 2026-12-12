@@ -439,7 +439,7 @@
       img.decoding = 'async';
       bubble.append(img);
       mediaURL(m.media_id).then((u) => { if (u) img.src = u; });
-      img.addEventListener('click', () => openLightbox(img.src));
+      img.addEventListener('click', () => openLightbox(m));
     } else if (m.kind === 'video') {
       bubble.classList.add('media');
       const v = el('video', 'clip');
@@ -654,14 +654,90 @@
     return wrap;
   }
 
-  function openLightbox(src) {
-    if (!src) return;
-    const box = el('div');
-    box.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(20,10,14,.94);display:grid;place-items:center;padding:16px;animation:fade .18s both';
-    const img = el('img');
-    img.src = src;
-    img.style.cssText = 'max-width:100%;max-height:100%;border-radius:14px;object-fit:contain';
-    box.append(img);
+  const EXT_BY_MIME = {
+    'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic',
+    'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+    'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/aac': 'aac', 'audio/x-m4a': 'm4a',
+    'application/pdf': 'pdf', 'text/plain': 'txt', 'text/csv': 'csv',
+    'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-excel': 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.ms-powerpoint': 'ppt', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'application/zip': 'zip'
+  };
+
+  function safeName(s) {
+    return String(s || '').replace(/[\\/:*?"<>|\n\r\t]+/g, '_').trim().slice(0, 70);
+  }
+
+  function fileNameFor(m) {
+    const mime = String(m.media_mime || '').split(';')[0];
+    const ext = EXT_BY_MIME[mime] || 'bin';
+    if (m.kind === 'doc' && m.body) {
+      const n = safeName(m.body) || 'ملف';
+      return /\.[a-z0-9]{2,5}$/i.test(n) ? n : n + '.' + ext;
+    }
+    const stamp = new Date(m.created_at).toISOString().slice(0, 10);
+    const kind = m.kind === 'video' ? 'video' : m.kind === 'voice' ? 'voice' : 'photo';
+    return 'chat-love-' + kind + '-' + stamp + '-' + m.id + '.' + ext;
+  }
+
+  async function saveMedia(m) {
+    if (!m || !m.media_id) return toast('الملف مش متاح');
+    const u = await mediaURL(m.media_id);
+    if (!u) return toast('الملف مش متاح');
+    const name = fileNameFor(m);
+    const type = m.media_mime || 'application/octet-stream';
+    try {
+      const blob = await fetch(u).then((r) => r.blob());
+      const file = new File([blob], name, { type });
+      if (isIOS() && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const a = el('a');
+      a.href = url;
+      a.download = name;
+      a.rel = 'noopener';
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 8000);
+      toast('اتحفظ في التنزيلات', 2400);
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || e.name === 'NotAllowedError')) return;
+      toast('مش قادر ينزّل الملف، جرّب تفتحه وتحفظه من هناك');
+    }
+  }
+
+  async function openLightbox(m) {
+    if (!m || !m.media_id) return;
+    const u = await mediaURL(m.media_id);
+    if (!u) return toast('الملف مش متاح');
+    const box = el('div', 'lightbox');
+    const bar = el('div', 'lb-bar');
+    const save = el('button', 'lb-btn', 'حفظ');
+    save.type = 'button';
+    save.addEventListener('click', (e) => { e.stopPropagation(); saveMedia(m); });
+    const close = el('button', 'lb-btn lb-x', '✕');
+    close.type = 'button';
+    close.addEventListener('click', (e) => { e.stopPropagation(); box.remove(); });
+    bar.append(save, close);
+    let media;
+    if (m.kind === 'video') {
+      media = el('video');
+      media.src = u;
+      media.controls = true;
+      media.playsInline = true;
+      media.autoplay = true;
+    } else {
+      media = el('img');
+      media.src = u;
+      media.alt = 'صورة';
+    }
+    media.className = 'lb-media';
+    media.addEventListener('click', (e) => e.stopPropagation());
+    box.append(bar, media);
+    box.append(el('div', 'lb-name', fileNameFor(m)));
     box.addEventListener('click', () => box.remove());
     document.body.append(box);
   }
@@ -2099,7 +2175,9 @@
       };
       item('رد', () => setReply(m));
       if (m.kind === 'text' && !m.deleted) item('نسخ', () => copyText(m.body || ''));
-      if (m.kind === 'doc' || m.kind === 'image' || m.kind === 'video') item('فتح / حفظ', () => openMediaFile(m));
+      if (m.kind === 'image' || m.kind === 'video' || m.kind === 'doc' || m.kind === 'voice') item('حفظ الملف على الجهاز', () => saveMedia(m));
+      if (m.kind === 'doc' || m.kind === 'video') item('فتح', () => openMediaFile(m));
+      if (m.kind === 'image' || m.kind === 'video') item('عرض بالحجم الكامل', () => openLightbox(m));
       item(starred ? 'شيل النجمة' : 'نجمة', () => toggleStar(m, !starred));
       if (own && m.kind === 'text' && !m.deleted) item('تعديل', () => editSheet(m));
       item('حذف', () => deleteSheet(m), 'danger');
@@ -2221,7 +2299,7 @@
           cell.addEventListener('click', () => {
             if (m.kind === 'sticker') { node.remove(); jumpTo(m.id); }
             else if (m.kind === 'video') openMediaFile(m);
-            else openLightbox(img.src);
+            else openLightbox(m);
           });
           grid.append(cell);
         }
