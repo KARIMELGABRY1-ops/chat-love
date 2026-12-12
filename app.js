@@ -2472,9 +2472,13 @@
   function installApp() {
     if (window.matchMedia('(display-mode: standalone)').matches) return toast('التطبيق متثبت على الشاشة خلاص');
     if (installPrompt) {
-      installPrompt.prompt();
-      installPrompt.userChoice.then(() => { installPrompt = null; }).catch(() => {});
-      return;
+      try {
+        installPrompt.prompt();
+        installPrompt.userChoice.then(() => { installPrompt = null; }).catch(() => {});
+        return;
+      } catch {
+        installPrompt = null;
+      }
     }
     if (isIOS()) return toast('من سفاري: زرار المشاركة ← إضافة إلى الشاشة الرئيسية', 6000);
     toast('من قائمة المتصفح اختار «تثبيت التطبيق» أو «إضافة للشاشة الرئيسية»', 5000);
