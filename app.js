@@ -949,8 +949,35 @@
     }
   }
 
+  function uploadWithProgress(blob, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', API_BASE + '/api/upload');
+      xhr.setRequestHeader('Authorization', 'Bearer ' + S.token);
+      xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+      if (xhr.upload && onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(Object.assign(new Error(data.error || 'upload'), { code: data.error, status: xhr.status }));
+      };
+      xhr.onerror = () => reject(new Error('net'));
+      xhr.ontimeout = () => reject(new Error('timeout'));
+      xhr.send(blob);
+    });
+  }
+
   async function sendBlob(kind, blob, extra) {
-    const up = await api('/api/upload', { method: 'POST', raw: blob, contentType: blob.type || 'application/octet-stream' });
+    const big = blob.size > 1024 * 1024;
+    let lastShown = 0;
+    const up = await uploadWithProgress(blob, (ratio) => {
+      if (!big) return;
+      const pct = Math.round(ratio * 100);
+      if (pct - lastShown < 10 && pct < 100) return;
+      lastShown = pct;
+      toast(pct >= 100 ? 'بيبعت… ثانية واحدة' : 'بيبعت… ' + pct + '%', 4000);
+    });
     const reply = S.replyTo ? S.replyTo.id : null;
     clearReply();
     const { message } = await api('/api/messages', {
