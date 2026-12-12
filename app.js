@@ -221,6 +221,7 @@
     loadMessages().then(() => {
       connect();
       markRead();
+      checkMissedCalls();
     });
   }
 
@@ -559,39 +560,97 @@
     const fill = el('i');
     bar.append(fill);
     const dur = el('span', 'dur', durText(m.duration || 0));
-    wrap.append(btn, bar, dur);
+    const spd = el('button', 'speed');
+    spd.type = 'button';
+    spd.textContent = '1×';
+    wrap.append(btn, bar, dur, spd);
 
     let audio = null;
     let raf = null;
-    const reset = () => {
-      btn.innerHTML = SVG_PLAY;
-      fill.style.width = '0%';
-      if (raf) cancelAnimationFrame(raf);
-    };
-    const tick = () => {
-      if (!audio) return;
-      const d = audio.duration && isFinite(audio.duration) ? audio.duration : m.duration || 1;
-      fill.style.width = Math.min(100, (audio.currentTime / d) * 100) + '%';
-      if (!audio.paused) raf = requestAnimationFrame(tick);
-    };
-    btn.addEventListener('click', async () => {
-      if (!audio) {
+    let rate = 1;
+    let ready = null;
+
+    const ensure = () => {
+      if (ready) return ready;
+      ready = (async () => {
         const u = await mediaURL(m.media_id);
-        if (!u) return toast('الصوت مش متاح');
+        if (!u) return null;
         audio = new Audio(u);
         audio.preload = 'auto';
-        audio.addEventListener('ended', reset);
+        audio.playbackRate = rate;
+        audio.addEventListener('ended', () => {
+          btn.innerHTML = SVG_PLAY;
+          fill.style.width = '0%';
+          if (raf) cancelAnimationFrame(raf);
+        });
         audio.addEventListener('pause', () => { btn.innerHTML = SVG_PLAY; });
         audio.addEventListener('play', () => { btn.innerHTML = SVG_PAUSE; tick(); });
-      }
-      if (audio.paused) {
-        if (currentAudio && currentAudio !== audio) { try { currentAudio.pause(); } catch {} }
-        currentAudio = audio;
-        audio.play().catch(() => toast('مش قادر يشغل الصوت'));
+        audio.addEventListener('loadedmetadata', paint);
+        audio.addEventListener('timeupdate', paint);
+        return audio;
+      })();
+      return ready;
+    };
+
+    const total = () => (audio && isFinite(audio.duration) && audio.duration ? audio.duration : m.duration || 0);
+
+    const paint = () => {
+      if (!audio) return;
+      const d = total() || 1;
+      const pct = Math.min(100, (audio.currentTime / d) * 100);
+      fill.style.width = pct + '%';
+      dur.textContent = audio.currentTime > 0.4 ? durText(audio.currentTime) + ' / ' + durText(d) : durText(m.duration || d);
+    };
+
+    const tick = () => {
+      if (!audio) return;
+      paint();
+      if (!audio.paused) raf = requestAnimationFrame(tick);
+    };
+
+    btn.addEventListener('click', async () => {
+      const a = await ensure();
+      if (!a) return toast('الصوت مش متاح');
+      if (a.paused) {
+        if (currentAudio && currentAudio !== a) { try { currentAudio.pause(); } catch {} }
+        currentAudio = a;
+        a.play().catch(() => toast('مش قادر يشغل الصوت'));
       } else {
-        audio.pause();
+        a.pause();
       }
     });
+
+    spd.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const a = await ensure();
+      if (!a) return;
+      rate = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
+      a.playbackRate = rate;
+      spd.textContent = rate === 2 ? '2×' : rate === 1.5 ? '1.5×' : '1×';
+      spd.classList.toggle('on', rate !== 1);
+    });
+
+    const seek = async (clientX) => {
+      const a = await ensure();
+      if (!a) return;
+      const r = bar.getBoundingClientRect();
+      let ratio = (r.right - clientX) / r.width;
+      ratio = Math.max(0, Math.min(1, ratio));
+      const d = total();
+      if (d) { a.currentTime = ratio * d; paint(); }
+    };
+
+    let dragging = false;
+    bar.addEventListener('pointerdown', async (e) => {
+      e.preventDefault();
+      dragging = true;
+      try { bar.setPointerCapture(e.pointerId); } catch {}
+      await seek(e.clientX);
+    });
+    bar.addEventListener('pointermove', (e) => { if (dragging) seek(e.clientX); });
+    bar.addEventListener('pointerup', () => { dragging = false; });
+    bar.addEventListener('pointercancel', () => { dragging = false; });
+
     return wrap;
   }
 
@@ -984,7 +1043,7 @@
   /* ---------------- calls ---------------- */
   const ICE_CONFIG = {
     iceServers: [
-      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
       {
         urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'],
         username: 'openrelayproject',
@@ -1114,6 +1173,42 @@
     return pc;
   }
 
+  function tuneSdp(sdp) {
+    try {
+      const ptMatch = /a=rtpmap:(\d+) opus\/48000/i.exec(sdp);
+      if (!ptMatch) return sdp;
+      const pt = ptMatch[1];
+      const re = new RegExp('a=fmtp:' + pt + ' ([^\r\n]*)');
+      const m2 = re.exec(sdp);
+      if (!m2) return sdp;
+      const want = { useinbandfec: '1', usedtx: '1', minptime: '10', stereo: '0', 'sprop-stereo': '0', maxaveragebitrate: '28000' };
+      const parts = m2[1].split(';').map((x) => x.trim()).filter(Boolean);
+      const have = {};
+      for (const p of parts) {
+        const [k, v] = p.split('=');
+        have[k] = v;
+      }
+      for (const k of Object.keys(want)) if (have[k] === undefined) parts.push(k + '=' + want[k]);
+      return sdp.replace(m2[0], 'a=fmtp:' + pt + ' ' + parts.join(';'));
+    } catch {
+      return sdp;
+    }
+  }
+
+  function tuneSender(pc) {
+    try {
+      const sender = pc.getSenders().find((x) => x.track && x.track.kind === 'audio');
+      if (!sender) return;
+      if (sender.track && 'contentHint' in sender.track) sender.track.contentHint = 'speech';
+      const p = sender.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = 32000;
+      p.encodings[0].dtx = true;
+      p.encodings[0].networkPriority = 'high';
+      sender.setParameters(p).catch(() => {});
+    } catch {}
+  }
+
   function flushIce() {
     if (!call.pc || !call.pc.remoteDescription) return;
     for (const c of call.pendingIce.splice(0)) {
@@ -1145,7 +1240,10 @@
     call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
     const offer = await pc.createOffer({ offerToReceiveAudio: true });
     await pc.setLocalDescription(offer);
-    wsSend({ type: 'call', action: 'offer', payload: { sdp: pc.localDescription.sdp, type: 'offer' } });
+    const tuned = tuneSdp(pc.localDescription.sdp);
+    try { await pc.setLocalDescription({ type: 'offer', sdp: tuned }); } catch {}
+    tuneSender(pc);
+    wsSend({ type: 'call', action: 'offer', payload: { sdp: tuned, type: 'offer' } });
     clearTimeout(call.ringId);
     call.ringId = setTimeout(() => {
       if (call.state === 'outgoing') endCall('failed', 'محدش رد');
@@ -1172,7 +1270,10 @@
     flushIce();
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    wsSend({ type: 'call', action: 'answer', payload: { sdp: pc.localDescription.sdp, type: 'answer' } });
+    const tunedA = tuneSdp(pc.localDescription.sdp);
+    try { await pc.setLocalDescription({ type: 'answer', sdp: tunedA }); } catch {}
+    tuneSender(pc);
+    wsSend({ type: 'call', action: 'answer', payload: { sdp: tunedA, type: 'answer' } });
     call.pendingOffer = null;
     applyMuteState();
   }
@@ -1202,7 +1303,10 @@
     try {
       const offer = await call.pc.createOffer({ iceRestart: true });
       await call.pc.setLocalDescription(offer);
-      wsSend({ type: 'call', action: 'offer', payload: { sdp: call.pc.localDescription.sdp, type: 'offer', restart: true } });
+      const tS = tuneSdp(call.pc.localDescription.sdp);
+      try { await call.pc.setLocalDescription({ type: 'offer', sdp: tS }); } catch {}
+      tuneSender(call.pc);
+      wsSend({ type: 'call', action: 'offer', payload: { sdp: tS, type: 'offer', restart: true } });
       scheduleRestart();
     } catch (e) {
       endCall('failed', 'المكالمة قفلت');
@@ -1220,7 +1324,9 @@
           flushIce();
           const answer = await call.pc.createAnswer();
           await call.pc.setLocalDescription(answer);
-          wsSend({ type: 'call', action: 'answer', payload: { sdp: call.pc.localDescription.sdp, type: 'answer' } });
+          const tA = tuneSdp(call.pc.localDescription.sdp);
+          try { await call.pc.setLocalDescription({ type: 'answer', sdp: tA }); } catch {}
+          wsSend({ type: 'call', action: 'answer', payload: { sdp: tA, type: 'answer' } });
         } catch (e) {}
         return;
       }
@@ -1716,6 +1822,7 @@
 
   /* ---------------- settings ---------------- */
   function openSettings() {
+    settingsExtra();
     $('#settings').hidden = false;
     $('#set-name').value = S.me ? S.me.display : '';
     paintMe();
@@ -2293,6 +2400,102 @@
     );
   }
 
+  /* ================= missed calls, export, install ================= */
+  function showMissedBanner(count, id) {
+    const old = $('#missed-banner');
+    if (old) old.remove();
+    const who = S.other ? S.other.display : '';
+    const b = el('div', 'missed-banner');
+    b.id = 'missed-banner';
+    b.append(el('span', 'mb-icon', '📞'));
+    b.append(el('span', 'mb-text', count === 1 ? 'فاتتك مكالمة من ' + who : 'فاتك ' + count + ' مكالمات من ' + who));
+    const go = el('button', 'mb-go', 'شوف');
+    go.type = 'button';
+    go.addEventListener('click', () => { b.remove(); jumpTo(id); });
+    const x = el('button', 'mb-x', '✕');
+    x.type = 'button';
+    x.addEventListener('click', () => b.remove());
+    b.append(go, x);
+    const tb = $('#chat-view').querySelector('.topbar');
+    if (tb) tb.insertAdjacentElement('afterend', b);
+  }
+
+  function checkMissedCalls() {
+    const since = Number(localStorage.getItem('cl.lastOpen') || 0);
+    localStorage.setItem('cl.lastOpen', String(Date.now()));
+    if (!since || !S.me || !S.msgs.length) return;
+    const missed = S.msgs.filter((m) => m.kind === 'call' && m.slot !== S.me.slot && callInfo(m).s === 'missed' && m.created_at > since);
+    if (!missed.length) return;
+    showMissedBanner(missed.length, missed[missed.length - 1].id);
+  }
+
+  async function exportChat() {
+    toast('بنجهّز الملف…', 2200);
+    try {
+      const { messages } = await api('/api/export');
+      const lines = [];
+      let lastDay = '';
+      for (const m of messages) {
+        const d = dayText(m.created_at);
+        if (d !== lastDay) {
+          lines.push('');
+          lines.push('— ' + d + ' —');
+          lastDay = d;
+        }
+        const who = m.slot === S.me.slot ? (S.me.display || 'أنا') : (S.other ? S.other.display : 'الطرف التاني');
+        let body;
+        if (m.deleted) body = '(رسالة اتمسحت)';
+        else if (m.kind === 'text') body = m.body || '';
+        else body = snippet(m) + (m.duration ? ' (' + durText(m.duration) + ')' : '');
+        lines.push('[' + timeText(m.created_at) + '] ' + who + ': ' + body);
+      }
+      const head = 'Chat Love — نسخة من المحادثة\n' + new Date().toLocaleString('ar-EG-u-nu-latn') + '\n\n';
+      const blob = new Blob([head + lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+      const a = el('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'chat-love-' + new Date().toISOString().slice(0, 10) + '.txt';
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+      toast('الملف نزل على جهازك');
+    } catch {
+      toast('التصدير مش شغال دلوقتي');
+    }
+  }
+
+  let installPrompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+  });
+
+  function installApp() {
+    if (window.matchMedia('(display-mode: standalone)').matches) return toast('التطبيق متثبت على الشاشة خلاص');
+    if (installPrompt) {
+      installPrompt.prompt();
+      installPrompt.userChoice.then(() => { installPrompt = null; }).catch(() => {});
+      return;
+    }
+    if (isIOS()) return toast('من سفاري: زرار المشاركة ← إضافة إلى الشاشة الرئيسية', 6000);
+    toast('من قائمة المتصفح اختار «تثبيت التطبيق» أو «إضافة للشاشة الرئيسية»', 5000);
+  }
+
+  function settingsExtra() {
+    if ($('#set-extra')) return;
+    const logout = $('#btn-logout');
+    if (!logout) return;
+    const box = el('div', 'set-extra');
+    box.id = 'set-extra';
+    box.append(el('div', 'sep'));
+    box.append(el('h3', null, 'التطبيق'));
+    const b1 = el('button', 'btn-soft', 'ثبّت التطبيق على الشاشة');
+    b1.addEventListener('click', installApp);
+    const b2 = el('button', 'btn-soft', 'صدّر المحادثة كملف');
+    b2.addEventListener('click', exportChat);
+    box.append(b1, b2);
+    logout.parentNode.insertBefore(box, logout);
+  }
+
   /* ---------------- wire up ---------------- */
   function wire() {
     $('#login-form').addEventListener('submit', doLogin);
@@ -2327,10 +2530,61 @@
       if (f) handleFile(f);
     });
 
-    $('#btn-mic').addEventListener('click', () => {
-      if (rec.mr) stopRecording(true);
-      else startRecording();
+    const mic = $('#btn-mic');
+    let holdTimer = null;
+    let holding = false;
+    let started = false;
+    let cancelHold = false;
+    let holdY = 0;
+    mic.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (rec.mr) { stopRecording(true); return; }
+      holding = true;
+      started = false;
+      cancelHold = false;
+      holdY = e.clientY;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(async () => {
+        if (!holding) return;
+        started = true;
+        await startRecording();
+        if (rec.mr) {
+          rec.hold = true;
+          const hint = $('#rec-hint');
+          if (hint) hint.hidden = false;
+        }
+      }, 170);
     });
+    mic.addEventListener('pointermove', (e) => {
+      if (!holding || !rec.hold) return;
+      const up = holdY - e.clientY;
+      if (up > 60 && !cancelHold) {
+        cancelHold = true;
+        const hint = $('#rec-hint');
+        if (hint) hint.textContent = 'سيب عشان تلغي';
+      } else if (up <= 60 && cancelHold) {
+        cancelHold = false;
+        const hint = $('#rec-hint');
+        if (hint) hint.textContent = 'سيب عشان تبعت';
+      }
+    });
+    const endPress = (cancelled) => {
+      clearTimeout(holdTimer);
+      const wasHolding = holding;
+      holding = false;
+      if (rec.hold) {
+        rec.hold = false;
+        stopRecording(!cancelHold && !cancelled);
+      } else if (!started && wasHolding && !rec.mr) {
+        startRecording();
+      }
+      started = false;
+      cancelHold = false;
+      const hint = $('#rec-hint');
+      if (hint) { hint.hidden = true; hint.textContent = 'سيب عشان تبعت'; }
+    };
+    mic.addEventListener('pointerup', () => endPress(false));
+    mic.addEventListener('pointercancel', () => endPress(true));
     $('#rec-stop').addEventListener('click', () => stopRecording(true));
     $('#rec-cancel').addEventListener('click', () => stopRecording(false));
 
