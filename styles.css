@@ -513,3 +513,7 @@ html[data-theme="dark"] .composer .icon-btn.round{background:#2A1C21;border-colo
 html[data-theme="dark"] .input-wrap textarea{background:#2A1C21;color:var(--ink)}
 html[data-theme="dark"] .sheet{background:var(--paper-2)}
 html[data-theme="dark"] .chat{background:transparent}
+html[data-theme="dark"] .composer .icon-btn{color:#E7C9CF}
+html[data-theme="dark"] .composer .icon-btn.round{background:#2A1C21;border-color:var(--hair);color:#E7C9CF}
+html[data-theme="dark"] .input-wrap textarea::placeholder{color:#8E7C79}
+html[data-theme="dark"] .icon-btn{color:#E7C9CF}
