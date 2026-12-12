@@ -396,6 +396,20 @@
       bubble.append(img);
       mediaURL(m.media_id).then((u) => { if (u) img.src = u; });
       img.addEventListener('click', () => openLightbox(img.src));
+    } else if (m.kind === 'video') {
+      bubble.classList.add('media');
+      const v = el('video', 'clip');
+      v.controls = true;
+      v.playsInline = true;
+      v.preload = 'metadata';
+      bubble.append(v);
+      mediaURL(m.media_id).then((u) => { if (u) v.src = u; });
+    } else if (m.kind === 'sticker') {
+      row.classList.add('stickerrow');
+      const img = el('img', 'stickerimg');
+      img.alt = 'ستيكر';
+      img.src = 'assets/stickers/' + m.body;
+      bubble.append(img);
     } else if (m.kind === 'voice') {
       bubble.append(voiceNode(m, own));
       mediaURL(m.media_id);
@@ -1254,6 +1268,191 @@
     await acceptCall(offer);
   }
 
+  /* ---------------- emoji, stickers, camera ---------------- */
+  const EMOJI = ['❤️','🤍','😍','🥰','😘','😚','🤗','😊','😁','😂','🤣','😅','🙈','😉','😌','😔','😢','😭','🥺','😡','😱','🤔','😴','🤤','😋','😎','🤩','🥳','😇','🙃','😜','🤪','👍','👏','🙏','💪','🤝','👀','💋','💞','💘','💔','🌹','✨','🔥','🎉','🎁','🌙','☀️','⭐','🍫','☕','🧿','🤲','🫶'];
+
+  const STICKER_BASE = 'assets/stickers/';
+  let stickersLoaded = false;
+
+  function panelOpen() { return !$('#panel').hidden; }
+  function openPanel(tab) {
+    $('#panel').hidden = false;
+    $('#tab-emoji').classList.toggle('on', tab !== 'stickers');
+    $('#tab-stickers').classList.toggle('on', tab === 'stickers');
+    $('#panel-emoji').hidden = tab === 'stickers';
+    $('#panel-stickers').hidden = tab !== 'stickers';
+    if (tab === 'stickers') loadStickers();
+  }
+  function closePanel() { $('#panel').hidden = true; }
+
+  function buildEmoji() {
+    const grid = $('#panel-emoji');
+    if (grid.childElementCount) return;
+    for (const e of EMOJI) {
+      const b = el('button', null, e);
+      b.type = 'button';
+      b.addEventListener('click', () => insertAtCaret(e));
+      grid.append(b);
+    }
+  }
+
+  function insertAtCaret(text) {
+    const input = $('#input');
+    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd == null ? input.value.length : input.selectionEnd;
+    input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    const pos = start + text.length;
+    input.focus();
+    try { input.setSelectionRange(pos, pos); } catch {}
+    autosize();
+    refreshComposer();
+  }
+
+  async function loadStickers() {
+    if (stickersLoaded) return;
+    stickersLoaded = true;
+    const grid = $('#panel-stickers');
+    grid.innerHTML = '';
+    try {
+      const list = await fetch(STICKER_BASE + 'index.json', { cache: 'no-store' }).then((r) => r.json());
+      if (!Array.isArray(list) || !list.length) throw new Error('empty');
+      for (const file of list) {
+        const b = el('button');
+        b.type = 'button';
+        const img = el('img');
+        img.src = STICKER_BASE + file;
+        img.alt = 'ستيكر';
+        img.loading = 'lazy';
+        b.append(img);
+        b.addEventListener('click', () => sendSticker(file));
+        grid.append(b);
+      }
+    } catch (e) {
+      stickersLoaded = false;
+      grid.append(el('div', 'sheet-note', 'الستيكرات لسه مش متاحة.'));
+    }
+  }
+
+  async function sendSticker(file) {
+    closePanel();
+    try {
+      const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'sticker', body: file } });
+      if (!S.byId.has(message.id)) addMessage(message);
+    } catch (e) {
+      toast('الستيكر مبعتش');
+    }
+  }
+
+  const cam = { stream: null, mr: null, chunks: [], mode: 'photo', startAt: 0, timer: null, recording: false };
+
+  function camSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+
+  async function openCamera() {
+    if (!camSupported()) return toast('الكاميرا مش مدعومة في المتصفح ده');
+    try {
+      cam.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
+        audio: true
+      });
+    } catch (e) {
+      const name = e && e.name;
+      return toast(name === 'NotAllowedError' ? 'لازم تسمح للكاميرا من إعدادات المتصفح' : 'الكاميرا مش متاحة');
+    }
+    const v = $('#cam-video');
+    v.srcObject = cam.stream;
+    v.muted = true;
+    v.play().catch(() => {});
+    $('#camera').hidden = false;
+    $('#cam-timer').hidden = true;
+    $('#cam-shot').classList.remove('rec');
+    $('#cam-mode').textContent = 'صورة';
+    cam.mode = 'photo';
+  }
+
+  function closeCamera() {
+    clearInterval(cam.timer);
+    cam.timer = null;
+    if (cam.mr && cam.mr.state !== 'inactive') { try { cam.mr.onstop = null; cam.mr.stop(); } catch {} }
+    cam.mr = null;
+    cam.chunks = [];
+    cam.recording = false;
+    if (cam.stream) { cam.stream.getTracks().forEach((t) => t.stop()); cam.stream = null; }
+    const v = $('#cam-video');
+    v.srcObject = null;
+    $('#camera').hidden = true;
+  }
+
+  function toggleCamMode() {
+    if (cam.recording) return;
+    cam.mode = cam.mode === 'photo' ? 'video' : 'photo';
+    $('#cam-mode').textContent = cam.mode === 'photo' ? 'صورة' : 'فيديو';
+  }
+
+  async function camShot() {
+    if (!cam.stream) return;
+    if (cam.mode === 'photo') {
+      const v = $('#cam-video');
+      const canvas = document.createElement('canvas');
+      const size = Math.min(v.videoWidth || 720, v.videoHeight || 720, 1080);
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const sx = ((v.videoWidth || size) - size) / 2;
+      const sy = ((v.videoHeight || size) - size) / 2;
+      ctx.drawImage(v, sx, sy, size, size, 0, 0, size, size);
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
+      closeCamera();
+      if (!blob) return toast('الصورة مطلعتش');
+      try {
+        await sendBlob('image', new File([blob], 'cam.jpg', { type: 'image/jpeg' }));
+      } catch (e) {
+        toast('الصورة مبعتشت');
+      }
+      return;
+    }
+    if (!cam.recording) {
+      const types = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+      const mime = types.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } }) || '';
+      try {
+        cam.mr = new MediaRecorder(cam.stream, mime ? { mimeType: mime, videoBitsPerSecond: 700000, audioBitsPerSecond: 64000 } : undefined);
+      } catch (e) {
+        return toast('تسجيل الفيديو مش مدعوم');
+      }
+      cam.chunks = [];
+      cam.mr.ondataavailable = (e) => { if (e.data && e.data.size) cam.chunks.push(e.data); };
+      cam.mr.start(250);
+      cam.recording = true;
+      cam.startAt = Date.now();
+      $('#cam-shot').classList.add('rec');
+      $('#cam-timer').hidden = false;
+      cam.timer = setInterval(() => {
+        const sec = (Date.now() - cam.startAt) / 1000;
+        $('#cam-timer').textContent = durText(sec);
+        if (sec >= 15) camShot();
+      }, 200);
+      return;
+    }
+    const duration = (Date.now() - cam.startAt) / 1000;
+    const mr = cam.mr;
+    cam.recording = false;
+    clearInterval(cam.timer);
+    cam.timer = null;
+    const stopped = new Promise((res) => { mr.onstop = () => res(true); });
+    try { mr.stop(); } catch { mr.onstop = null; }
+    await Promise.race([stopped, new Promise((res) => setTimeout(res, 1500))]);
+    const chunks = cam.chunks.slice();
+    const type = (mr.mimeType || 'video/webm').split(';')[0];
+    closeCamera();
+    if (!chunks.length) return toast('الفيديو مطلعش، جرّب تاني');
+    const blob = new Blob(chunks, { type });
+    toast('بيبعت الفيديو…', 1600);
+    try {
+      await sendBlob('video', blob, { duration });
+    } catch (e) {
+      toast('الفيديو مبعتش');
+    }
+  }
+
   /* ---------------- notifications ---------------- */
   function idbSet(key, value) {
     return new Promise((res) => {
@@ -1399,6 +1598,7 @@
 
     const input = $('#input');
     input.addEventListener('input', () => { autosize(); refreshComposer(); sendTyping(); });
+    input.addEventListener('focus', () => closePanel());
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
     });
@@ -1418,6 +1618,16 @@
     $('#rec-stop').addEventListener('click', () => stopRecording(true));
     $('#rec-cancel').addEventListener('click', () => stopRecording(false));
 
+    $('#btn-emoji').addEventListener('click', () => {
+      if (panelOpen()) closePanel();
+      else { buildEmoji(); openPanel('emoji'); }
+    });
+    $('#tab-emoji').addEventListener('click', () => openPanel('emoji'));
+    $('#tab-stickers').addEventListener('click', () => openPanel('stickers'));
+    $('#btn-camera').addEventListener('click', openCamera);
+    $('#cam-close').addEventListener('click', closeCamera);
+    $('#cam-shot').addEventListener('click', camShot);
+    $('#cam-mode').addEventListener('click', toggleCamMode);
     $('#btn-settings').addEventListener('click', openSettings);
     $('#peer-avatar').addEventListener('click', openSettings);
     $('#settings .sheet-backdrop').addEventListener('click', closeSettings);
