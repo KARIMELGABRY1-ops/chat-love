@@ -4,6 +4,7 @@
 
   const API_BASE = localStorage.getItem('cl.api') || 'https://chat-love.gabaly-platform.workers.dev';
   const LS_TOKEN = 'cl.token';
+  const MAX_UPLOAD = 8 * 1024 * 1024;
 
   const $ = (s, r = document) => r.querySelector(s);
   const el = (tag, cls, text) => {
@@ -959,27 +960,75 @@
     if (!S.byId.has(message.id)) addMessage(message);
   }
 
+  function mbText(bytes) {
+    return (bytes / (1024 * 1024)).toFixed(1) + ' ميجا';
+  }
+
+  function bigFileDialog(label, size, onShrink) {
+    sheet('sheet-big', (body, node) => {
+      body.append(el('h3', 'sheet-h', label + ' كبيرة شوية'));
+      body.append(el('div', 'sheet-note', 'حجمها ' + mbText(size) + ' والحد الأقصى 8 ميجا. مش هصغّرها من غير ما تسألني.'));
+      const list = el('div', 'act-list');
+      if (onShrink) {
+        const b1 = el('button', 'act-item', 'ابعت نسخة أصغر');
+        b1.type = 'button';
+        b1.addEventListener('click', async () => {
+          node.remove();
+          try { await onShrink(); } catch { toast('مبعتتش، جرّب تاني'); }
+        });
+        list.append(b1);
+      } else {
+        const b1 = el('button', 'act-item', 'سجّلها من الكاميرا (لحد 30 ثانية)');
+        b1.type = 'button';
+        b1.addEventListener('click', () => { node.remove(); openCamera(); });
+        list.append(b1);
+      }
+      const b2 = el('button', 'act-item', 'إلغاء');
+      b2.type = 'button';
+      b2.addEventListener('click', () => node.remove());
+      list.append(b2);
+      body.append(list);
+    });
+  }
+
   async function handleFile(file, forceDoc) {
     if (!file) return;
     const type = file.type || '';
-    const cap = 6 * 1024 * 1024;
     try {
+      if (!forceDoc && type.startsWith('image/')) {
+        const heic = /heic|heif/i.test(type) || /\.(heic|heif)$/i.test(file.name || '');
+        if (heic) {
+          toast('بنحوّل الصورة لصيغة تتعرض على كل الأجهزة…', 2200);
+          await sendBlob('image', await compressImage(file, 6000, 0.95));
+          return;
+        }
+        if (file.size > MAX_UPLOAD) {
+          return bigFileDialog('الصورة', file.size, async () => {
+            toast('بصغّرها وببعتها…', 1800);
+            const blob = await compressImage(file, 1600, 0.85);
+            await sendBlob('image', blob);
+          });
+        }
+        toast('بيبعت الصورة بالجودة الأصلية…', 1500);
+        await sendBlob('image', file);
+        return;
+      }
       if (!forceDoc && type.startsWith('video/')) {
-        if (file.size > cap) return toast('الفيديو كبير، خليه أقل من 6 ميجا');
+        if (file.size > MAX_UPLOAD) return bigFileDialog('الفيديو', file.size, null);
         toast('بيبعت الفيديو…', 1600);
         await sendBlob('video', file, { name: file.name });
         return;
       }
-      if (!forceDoc && type.startsWith('image/')) {
-        const blob = await compressImage(file);
-        await sendBlob('image', blob);
-        return;
-      }
-      if (file.size > cap) return toast('الملف كبير، خليه أقل من 6 ميجا');
+      if (file.size > MAX_UPLOAD) return bigFileDialog('الملف', file.size, null);
       toast('بيبعت الملف…', 1600);
       await sendBlob('doc', file, { name: file.name || 'ملف' });
     } catch (e) {
-      toast(e && e.code === 'too_large' ? 'الملف كبير أوي' : e && e.code === 'type' ? 'النوع ده مش مدعوم' : 'مبعتش، جرّب تاني');
+      if (e && e.code === 'too_large') {
+        return bigFileDialog(type.startsWith('image/') ? 'الصورة' : 'الملف', file.size, type.startsWith('image/')
+          ? async () => { const blob = await compressImage(file, 1600, 0.85); await sendBlob('image', blob); }
+          : null);
+      }
+      toast(e && e.code === 'type' ? 'النوع ده مش مدعوم' : 'مبعتش، جرّب تاني');
     }
   }
 
@@ -996,9 +1045,9 @@
     });
   }
 
-  async function compressImage(file) {
+  async function compressImage(file, maxSide, quality) {
     const bitmap = await imageBitmap(file);
-    const max = 1500;
+    const max = maxSide || 1500;
     const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
     const w = Math.round(bitmap.width * scale);
     const h = Math.round(bitmap.height * scale);
@@ -1007,7 +1056,7 @@
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(bitmap, 0, 0, w, h);
-    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.82));
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality || 0.82));
     if (!blob) throw new Error('no blob');
     return new File([blob], 'photo.jpg', { type: 'image/jpeg' });
   }
@@ -1800,7 +1849,7 @@
       cam.timer = setInterval(() => {
         const sec = (Date.now() - cam.startAt) / 1000;
         $('#cam-timer').textContent = durText(sec);
-        if (sec >= 15) camShot();
+        if (sec >= 30) camShot();
       }, 200);
       return;
     }
