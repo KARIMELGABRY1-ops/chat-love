@@ -314,7 +314,7 @@
       let unreadShown = false;
       const inner = $('#messages-inner');
       for (const m of messages) {
-        const node = addMessage(m, false, true);
+        const node = addMessage(m, false);
         if (!unreadShown && S.lastReadId && m.id > S.lastReadId && m.slot !== S.me.slot) {
           const d = unreadDivider();
           if (node && node._node) inner.insertBefore(d, node._node);
