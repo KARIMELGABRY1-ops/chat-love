@@ -561,3 +561,10 @@ html[data-theme="dark"] .missed-banner .mb-go{background:#C4503F}
 .lb-x{width:42px;padding:0;display:grid;place-items:center;font-size:16px}
 .lb-media{max-width:100%;max-height:78vh;border-radius:16px;object-fit:contain;background:#000}
 .lb-name{position:absolute;bottom:calc(16px + var(--safe-b));color:rgba(255,255,255,.62);font-size:11.5px;direction:ltr;unicode-bidi:isolate;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.ptt-status{min-height:2.4em;font-size:.93rem;color:var(--ink);line-height:1.6}
+.ptt-player{width:100%;margin:.7rem 0;display:block}
+#ptt-close{margin-top:.6rem}
+#ptt-panel .btn-primary,#ptt-offer .btn-primary{display:block;width:100%;padding-inline:14px;margin-block:10px}
+#ptt-panel .btn-soft,#ptt-offer .btn-soft{width:100%}
+#ptt-panel .btn-primary[hidden]{display:none}

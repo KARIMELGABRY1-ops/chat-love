@@ -227,6 +227,7 @@
   }
 
   function signOut(silent) {
+    pttStop();
     if (!silent && S.token) api('/api/logout', { method: 'POST' }).catch(() => {});
     S.token = '';
     localStorage.removeItem(LS_TOKEN);
@@ -747,6 +748,190 @@
     document.body.append(box);
   }
 
+  const ptt = { id: null, mode: 'idle', stream:null, recorder:null, url:null, timer:null, expiry:null, box:null };
+  const pttTypes = ['audio/webm;codecs=opus','audio/mp4'];
+  function pttTell(action) { if (ptt.id) wsSend({type:'ptt', action, id:ptt.id}); }
+  function pttDuplexStop() {
+    ptt.duplexStream?.getTracks().forEach(t=>t.stop());
+    ptt.duplexNode?.disconnect();
+    if (ptt.duplexContext && ptt.duplexContext.state !== 'closed') ptt.duplexContext.close().catch(()=>{});
+    Object.assign(ptt,{duplexStream:null,duplexNode:null,duplexContext:null,clips:false});
+  }
+  function pttUseClips(send) {
+    if (ptt.mode !== 'active') return;
+    pttDuplexStop(); ptt.clips=true;
+    for (const sel of ['#ptt-live','#ptt-slow']) { const b=$(sel); if (b) b.hidden=true; }
+    $('#ptt-talk').hidden=false;
+    pttText('وضع الكلام بالدور. المقطع بيوصل بعد ما تخلص الكلام.');
+    if (send) pttTell('slow');
+  }
+  async function pttDuplexStart() {
+    const b=$('#ptt-live');
+    if (ptt.mode !== 'active' || !b || ptt.duplexContext || ptt.clips) return;
+    const id=ptt.id;
+    let ctx, stream;
+    b.disabled=true;
+    try {
+      ctx = new AudioContext({latencyHint:'interactive'});
+      ptt.duplexContext=ctx;
+      await ctx.resume();
+      await ctx.audioWorklet.addModule(new URL('audio-worklet.js?v=18',document.baseURI));
+      stream=await getMic();
+      if (ptt.id!==id || ptt.clips || ctx.state==='closed') throw new Error('cancel');
+      ptt.duplexStream=stream;
+      const node=new AudioWorkletNode(ctx,'chat-audio',{outputChannelCount:[1]});
+      ptt.duplexNode=node;
+      ctx.createMediaStreamSource(stream).connect(node).connect(ctx.destination);
+      let loss=0, start=performance.now();
+      node.port.onmessage=({data})=>{
+        if (ptt.id!==id || ptt.clips) return;
+        const now=performance.now();
+        if (now-start>3000){start=now;loss=0;}
+        if (data==='gap') loss++;
+        else if (data==='playout' && loss===0) pttText('الصوت شغال في الاتجاهين.');
+        if (data instanceof Uint8Array && S.wsOpen) {
+          if (S.ws.bufferedAmount < 1440) S.ws.send(data);
+          else loss++;
+        }
+        if(loss>=4){loss=0;pttText('الصوت بيقطع. جرّبوا «اتكلموا بالدور» لو المشكلة مكملة.');}
+      };
+      pttText('الميكروفون شغال. مستني الصوت من الجهاز التاني…');
+      b.hidden=true;
+    } catch {
+      stream?.getTracks().forEach(t=>t.stop());
+      if(ctx&&ctx.state!=='closed')ctx.close().catch(()=>{});
+      if(ptt.id===id&&!ptt.clips){pttDuplexStop();b.disabled=false;pttText('الصوت المباشر مش متاح هنا. جرّبوا «اتكلموا بالدور».');}
+    }
+  }
+
+  function pttStop(notify = true) {
+    if (notify) pttTell('end');
+    clearTimeout(ptt.timer);
+    clearTimeout(ptt.expiry);
+    ptt.id = null;
+    if (ptt.recorder?.state === 'recording') { try { ptt.recorder.stop(); } catch {} }
+    pttDuplexStop();
+    ptt.stream?.getTracks().forEach(t => t.stop());
+    if (ptt.url) URL.revokeObjectURL(ptt.url);
+    ptt.box?.remove();
+    Object.assign(ptt,{mode:'idle',stream:null,recorder:null,url:null,box:null});
+  }
+  function pttText(s) { if (ptt.box) ptt.box.querySelector('.ptt-status').textContent = s; }
+  function pttPaint(mode) {
+    ptt.mode = mode;
+    ptt.box = sheet('ptt-panel',(body, box) => {
+      body.append(el('h3','sheet-h','الصوت عبر الشات'));
+      body.append(el('p','sheet-note','تقدروا تتكلموا وتسمعوا بعض في نفس الوقت. لو النت ضعيف، جرّبوا الكلام بالدور. افتحوا الشات على الجهازين.'));
+      const status = el('p','ptt-status'); status.setAttribute('role','status'); body.append(status);
+      function button(label, fn, cls, id) {
+        const b = el('button',cls,label); b.type = 'button'; b.id = id;
+        b.addEventListener('click',fn); body.append(b); return b;
+      }
+      if (mode === 'incoming') button('اقبل', () => pttTell('accept'),'btn-primary','ptt-accept');
+      if (mode === 'active') {
+        button('شغّل الصوت',pttDuplexStart,'btn-primary','ptt-live');
+        const clips=button('اتكلموا بالدور', () => pttUseClips(true),'btn-soft','ptt-slow');
+        const talk=button('ابدأ الكلام',pttCapture,'btn-primary','ptt-talk'); talk.hidden=true;
+        const audio = el('audio','ptt-player'); audio.id = 'ptt-play'; audio.controls = true; audio.hidden = true;
+        audio.addEventListener('ended', () => pttText('جاهز. اتكلموا بالدور.'));
+        body.append(audio);
+      }
+      button('اقفل', () => pttStop(),'btn-soft','ptt-close');
+      box.querySelector('.sheet-backdrop').addEventListener('click',() => pttStop());
+    });
+    pttText(mode === 'incoming' ? 'الطرف التاني طالب يفتح الصوت عبر الشات.' : mode === 'pending' ? 'مستني الطرف التاني يقبل…' : 'دوس شغّل الصوت. لازم كل واحد يشغّله على جهازه.');
+  }
+  function pttInvite() {
+    if (!S.wsOpen) return toast('الشات مش متصل. اتأكد من النت وجرب تاني.');
+    if (!recorderSupported()) return toast('المتصفح ده مش بيدعم التسجيل.');
+    pttStop(); ptt.id = crypto.randomUUID();
+    pttPaint('pending'); pttTell('invite');
+    ptt.expiry = setTimeout(() => { pttStop(); toast('الطرف التاني مردش.'); }, 29000);
+  }
+  function pttControlIn(msg) {
+    if (msg.action === 'invite') {
+      if (ptt.id) return;
+      $('#ptt-offer')?.remove();
+      if (call.state !== 'idle') cleanupCall();
+      ptt.id = msg.id; pttPaint('incoming');
+      ptt.expiry = setTimeout(() => pttStop(),29000);
+      return;
+    }
+    if (ptt.id !== msg.id) return;
+    if (msg.action === 'ready') {
+      clearTimeout(ptt.expiry); pttPaint('active');
+      ptt.expiry = setTimeout(() => { pttStop(); toast('جلسة الكلام خلصت.'); }, 600000);
+    } else if (msg.action === 'slow') {
+      pttUseClips(false);
+    } else if (msg.action === 'busy' || msg.action === 'end') {
+      pttStop(false);
+      toast(msg.action === 'busy' ? 'الطرف التاني لازم يفتح الشات ويكون متاح.' : 'جلسة الكلام خلصت.');
+    }
+  }
+  async function pttCapture() {
+    if (ptt.mode !== 'active') return;
+    const b = $('#ptt-talk');
+    if (ptt.recorder?.state === 'recording') { ptt.recorder.stop(); return; }
+    if (ptt.recorder || !b || !S.wsOpen || !$('#ptt-play').paused) return;
+    const session = ptt.id;
+    const mime = pttTypes.find(type => MediaRecorder.isTypeSupported(type));
+    if (!mime) return pttText('المتصفح ده مش بيدعم صيغة الصوت المطلوبة.');
+    b.disabled = true;
+    try {
+      const stream = await getMic();
+      if (ptt.id !== session || ptt.mode !== 'active') { stream.getTracks().forEach(t => t.stop()); return; }
+      ptt.stream = stream;
+      const rec = new MediaRecorder(stream,{mimeType:mime,audioBitsPerSecond:24000});
+      ptt.recorder = rec;
+      const parts = [];
+      const began = performance.now();
+      rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+      rec.onerror = () => { pttStop(); toast('التسجيل وقف بسبب مشكلة في المتصفح.'); };
+      rec.onstop = async () => {
+        clearTimeout(ptt.timer); stream.getTracks().forEach(t => t.stop());
+        if (ptt.id !== session) return;
+        ptt.stream = null; ptt.recorder = null; b.textContent = 'ابدأ الكلام'; b.disabled = false;
+        if (performance.now()-began < 420 || !parts.length) return pttText('المقطع قصير. جرّب تاني.');
+        const data = new Blob(parts,{type:mime});
+        if (data.size > 96*1024) return pttText('المقطع كبير. جرّب مقطع أقصر.');
+        if (!S.wsOpen || S.ws.bufferedAmount > 160*1024) return pttText('النت بطيء، المقطع مبعتش. جرّب تاني.');
+        const code = mime.startsWith('audio/mp4') ? 2 : 1;
+        try { S.ws.send(new Blob([new Uint8Array([0x50,code]),data])); pttText('المقطع اتبعت. استنى الرد.'); }
+        catch { pttText('المقطع مبعتش. جرّب تاني.'); }
+      };
+      rec.start(); b.disabled = false; b.textContent = 'خلصت، ابعت';
+      pttText('اتكلم دلوقتي، لحد 8 ثواني.');
+      ptt.timer = setTimeout(() => { if(rec.state === 'recording') rec.stop(); },8000);
+    } catch {
+      ptt.stream?.getTracks().forEach(t => t.stop()); ptt.stream = null; ptt.recorder = null;
+      if (ptt.id === session) { b.disabled = false; pttText('الميكروفون مش متاح. راجع إذن التسجيل.'); }
+    }
+  }
+  function pttPlay(frame) {
+    if (ptt.mode !== 'active' || !(frame instanceof ArrayBuffer) || ptt.recorder) return;
+    const bytes = new Uint8Array(frame);
+    if (bytes.length < 3 || bytes[0] !== 0x50) return;
+    if (bytes[1] === 3) { if (ptt.duplexNode) ptt.duplexNode.port.postMessage(bytes.slice(2)); return; }
+    if (!ptt.clips) return;
+    const player = $('#ptt-play');
+    if (!player) return;
+    if (ptt.url) URL.revokeObjectURL(ptt.url);
+    ptt.url = URL.createObjectURL(new Blob([frame.slice(2)],{ type:bytes[1] === 2 ? 'audio/mp4' : 'audio/webm' }));
+    player.src = ptt.url; player.hidden = false;
+    pttText('وصلك مقطع صوتي.');
+    player.play().catch(() => pttText('وصلك مقطع. دوس تشغيل عشان تسمعه.'));
+  }
+  function pttOffer() {
+    if (!S.wsOpen) return;
+    sheet('ptt-offer',(body, box) => {
+      body.append(el('h3','sheet-h','الصوت في المكالمة موصلش'));
+      body.append(el('p','sheet-note','جرّبوا الصوت عبر الشات. تقدروا تتكلموا في نفس الوقت، بس ممكن الصوت يتأخر لو النت ضعيف. الكلام مش بيتحفظ.'));
+      const b = el('button','btn-primary','جرّب الصوت عبر الشات'); b.id = 'ptt-try'; b.type = 'button';
+      b.addEventListener('click', () => { box.remove(); pttInvite(); }); body.append(b);
+      const close = el('button','btn-soft','اقفل'); close.type = 'button'; close.addEventListener('click',() => box.remove()); body.append(close);
+    });
+  }
+
   /* ---------------- websocket ---------------- */
   function wsSend(obj) {
     if (S.ws && S.wsOpen) {
@@ -763,6 +948,7 @@
       const { ticket } = await api('/api/ticket', { method: 'POST' });
       const ws = new WebSocket(API_BASE.replace('https://', 'wss://') + '/api/ws?t=' + encodeURIComponent(ticket));
       S.ws = ws;
+      ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
         S.wsOpen = true;
         S.retry = 0;
@@ -771,11 +957,13 @@
         catchUp();
       };
       ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) return pttPlay(ev.data);
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
         onWS(msg);
       };
       ws.onclose = () => {
+        if (ptt.id) { pttStop(false); toast('جلسة الكلام وقفت عشان الاتصال قطع.'); }
         S.wsOpen = false;
         S.ws = null;
         clearInterval(S.hb);
@@ -805,6 +993,7 @@
 
   function onWS(msg) {
     switch (msg.type) {
+      case 'ptt': return pttControlIn(msg);
       case 'ready':
         S.online = msg.online || [];
         setPresence();
@@ -1197,16 +1386,11 @@
   }
 
   /* ---------------- calls ---------------- */
+  // Relay first: use TURN over TLS even where direct UDP happens to work.
   const ICE_CONFIG = {
-    iceServers: [
-      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
-      {
-        urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'],
-        username: 'openrelayproject',
-        credential: 'openrelayproject'
-      }
-    ],
-    iceCandidatePoolSize: 4,
+    iceTransportPolicy: 'relay',
+    iceServers: [{ urls: 'turns:turn.evan-brass.net:443?transport=tcp', username: 'user', credential: 'password' }],
+    iceCandidatePoolSize: 0,
     bundlePolicy: 'max-bundle'
   };
 
@@ -1263,6 +1447,8 @@
     $('#call-quality').hidden = !active;
     $('#call-end-label').textContent = state === 'incoming' ? 'رفض' : inCall && state !== 'connecting' ? 'إنهاء' : 'إلغاء';
     if (state === 'held') $('#call-quality').hidden = true;
+    clearTimeout(call.setupTimer);
+    if (state === 'connecting') call.setupTimer = setTimeout(() => endCall('failed', 'المكالمة موصلتش'), 15000);
   }
 
   function showCall() {
@@ -1323,7 +1509,7 @@
       }
     };
     pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === 'failed') attemptRestart(true);
+      if (pc.iceConnectionState === 'failed' && call.role === 'callee' && !call.setupTimer && call.pc === pc) endCall('failed','المكالمة موصلتش');
     };
     call.pc = pc;
     return pc;
@@ -1349,6 +1535,12 @@
     } catch {
       return sdp;
     }
+  }
+
+  async function setAudioDescription(pc, description) {
+    const tuned = tuneSdp(description.sdp);
+    try { await pc.setLocalDescription({type:description.type,sdp:tuned}); }
+    catch (error) { if (pc.signalingState === 'closed' || tuned === description.sdp) throw error; await pc.setLocalDescription(description); }
   }
 
   function tuneSender(pc) {
@@ -1395,11 +1587,9 @@
     const pc = newPC();
     call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
     const offer = await pc.createOffer({ offerToReceiveAudio: true });
-    await pc.setLocalDescription(offer);
-    const tuned = tuneSdp(pc.localDescription.sdp);
-    try { await pc.setLocalDescription({ type: 'offer', sdp: tuned }); } catch {}
+    await setAudioDescription(pc, offer);
     tuneSender(pc);
-    wsSend({ type: 'call', action: 'offer', payload: { sdp: tuned, type: 'offer' } });
+    wsSend({ type: 'call', action: 'offer', payload: { sdp: pc.localDescription.sdp, type: 'offer' } });
     clearTimeout(call.ringId);
     call.ringId = setTimeout(() => {
       if (call.state === 'outgoing') endCall('failed', 'محدش رد');
@@ -1425,11 +1615,9 @@
     await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
     flushIce();
     const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    const tunedA = tuneSdp(pc.localDescription.sdp);
-    try { await pc.setLocalDescription({ type: 'answer', sdp: tunedA }); } catch {}
+    await setAudioDescription(pc, answer);
     tuneSender(pc);
-    wsSend({ type: 'call', action: 'answer', payload: { sdp: tunedA, type: 'answer' } });
+    wsSend({ type: 'call', action: 'answer', payload: { sdp: pc.localDescription.sdp, type: 'answer' } });
     call.pendingOffer = null;
     applyMuteState();
   }
@@ -1458,11 +1646,9 @@
     setCallState('reconnecting');
     try {
       const offer = await call.pc.createOffer({ iceRestart: true });
-      await call.pc.setLocalDescription(offer);
-      const tS = tuneSdp(call.pc.localDescription.sdp);
-      try { await call.pc.setLocalDescription({ type: 'offer', sdp: tS }); } catch {}
+      await setAudioDescription(call.pc, offer);
       tuneSender(call.pc);
-      wsSend({ type: 'call', action: 'offer', payload: { sdp: tS, type: 'offer', restart: true } });
+      wsSend({ type: 'call', action: 'offer', payload: { sdp: call.pc.localDescription.sdp, type: 'offer', restart: true } });
       scheduleRestart();
     } catch (e) {
       endCall('failed', 'المكالمة قفلت');
@@ -1479,10 +1665,8 @@
           await call.pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
           flushIce();
           const answer = await call.pc.createAnswer();
-          await call.pc.setLocalDescription(answer);
-          const tA = tuneSdp(call.pc.localDescription.sdp);
-          try { await call.pc.setLocalDescription({ type: 'answer', sdp: tA }); } catch {}
-          wsSend({ type: 'call', action: 'answer', payload: { sdp: tA, type: 'answer' } });
+          await setAudioDescription(call.pc, answer);
+          wsSend({ type: 'call', action: 'answer', payload: { sdp: call.pc.localDescription.sdp, type: 'answer' } });
         } catch (e) {}
         return;
       }
@@ -1554,9 +1738,11 @@
       return;
     }
     if (action === 'end') {
+      const offerFallback = call.state === 'connecting' || call.state === 'reconnecting';
       if (call.state !== 'idle') {
         cleanupCall();
-        toast('المكالمة قفلت');
+        if (offerFallback && S.wsOpen) pttOffer();
+        else toast('المكالمة قفلت');
       }
       return;
     }
@@ -1654,7 +1840,8 @@
   function endCall(stateText, msg) {
     wsSend({ type: 'call', action: 'end' });
     cleanupCall();
-    if (msg) toast(msg);
+    if (stateText === 'failed' && S.wsOpen) pttOffer();
+    else if (msg) toast(msg);
   }
 
   function cleanupCall() {
@@ -1669,6 +1856,7 @@
         .catch(() => {});
     }
     clearTimeout(call.ringId);
+    clearTimeout(call.setupTimer);
     clearTimeout(call.restartId);
     clearInterval(call.tickId);
     clearInterval(call.statId);
@@ -2782,7 +2970,7 @@
     if (bs) bs.addEventListener('click', openSearch);
     const bm = $('#btn-more');
     if (bm) bm.addEventListener('click', openMore);
-    $('#btn-call').addEventListener('click', startCall);
+    $('#btn-call').addEventListener('click', () => startCall().catch(() => { if (call.state !== 'idle') endCall('failed','المكالمة موصلتش'); }));
     $('#call-accept').addEventListener('click', acceptCall);
     $('#call-end').addEventListener('click', () => {
       if (call.state === 'incoming') return declineCall();
