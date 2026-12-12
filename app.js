@@ -157,6 +157,7 @@
       const { token, me } = await api('/api/login', { method: 'POST', body: { handle, password: pass } });
       S.token = token;
       localStorage.setItem(LS_TOKEN, token);
+      idbSet('token', token);
       const st = await api('/api/state');
       enterChat(st);
     } catch (err) {
@@ -178,6 +179,7 @@
       const { token } = await api('/api/register', { method: 'POST', body: { handle, code, password: pass } });
       S.token = token;
       localStorage.setItem(LS_TOKEN, token);
+      idbSet('token', token);
       const st = await api('/api/state');
       enterChat(st);
       toast('أهلاً بيك 🤍');
@@ -207,6 +209,9 @@
     paintPeer();
     paintMe();
     setPresence();
+    S.vapid = st.vapid || null;
+    idbSet('token', S.token);
+    if ('Notification' in window && Notification.permission === 'granted') syncSubscription(true);
     loadMessages().then(() => {
       connect();
       markRead();
@@ -1249,6 +1254,81 @@
     await acceptCall(offer);
   }
 
+  /* ---------------- notifications ---------------- */
+  function idbSet(key, value) {
+    return new Promise((res) => {
+      try {
+        const r = indexedDB.open('chatlove', 1);
+        r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('kv')) r.result.createObjectStore('kv'); };
+        r.onsuccess = () => {
+          try {
+            const tx = r.result.transaction('kv', 'readwrite');
+            tx.objectStore('kv').put(value, key);
+            tx.oncomplete = () => res(true);
+            tx.onerror = () => res(false);
+          } catch { res(false); }
+        };
+        r.onerror = () => res(false);
+      } catch { res(false); }
+    });
+  }
+
+  function urlB64ToUint8(base64) {
+    const pad = '='.repeat((4 - (base64.length % 4)) % 4);
+    const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function setNotifyNote(text) {
+    const n = $('#notify-note');
+    if (n) n.textContent = text;
+  }
+
+  function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+  function isStandalone() {
+    return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  }
+
+  async function pushSupported() {
+    return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  }
+
+  async function syncSubscription(silent) {
+    if (!S.vapid || !(await pushSupported())) return false;
+    if (Notification.permission !== 'granted') return false;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(S.vapid) });
+      }
+      await api('/api/push/subscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
+      if (!silent) setNotifyNote('الإشعارات شغالة على الجهاز ده.');
+      return true;
+    } catch (e) {
+      if (!silent) setNotifyNote('المتصفح رفض تسجيل الإشعارات على الجهاز ده.');
+      return false;
+    }
+  }
+
+  async function enableNotifications() {
+    if (!(await pushSupported())) return setNotifyNote('الإشعارات مش مدعومة في المتصفح ده.');
+    if (isIOS() && !isStandalone()) {
+      return setNotifyNote('على الآيفون: ضيف الموقع للشاشة الرئيسية الأول (زرار المشاركة ← إضافة إلى الشاشة الرئيسية)، وبعدين افتحه من الأيقونة وشغّل الإشعارات.');
+    }
+    if (Notification.permission === 'denied') {
+      return setNotifyNote('الإشعارات مقفولة من إعدادات المتصفح. افتحها من هناك وجرّب تاني.');
+    }
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') return setNotifyNote('من غير إذن الإشعارات مش هينفع نبلّغك.');
+    const ok = await syncSubscription(false);
+    if (ok) $('#btn-notify').textContent = 'الإشعارات متشغلة';
+  }
+
   /* ---------------- settings ---------------- */
   function openSettings() {
     $('#settings').hidden = false;
@@ -1344,6 +1424,8 @@
     $('#set-name-save').addEventListener('click', saveName);
     $('#set-pass-save').addEventListener('click', savePassword);
     $('#btn-logout').addEventListener('click', () => { closeSettings(); signOut(); });
+    const nb = $('#btn-notify');
+    if (nb) nb.addEventListener('click', enableNotifications);
     $('#avatar-input').addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
       e.target.value = '';
