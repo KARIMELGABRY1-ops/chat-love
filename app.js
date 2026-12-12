@@ -393,6 +393,7 @@
       img.addEventListener('click', () => openLightbox(img.src));
     } else if (m.kind === 'voice') {
       bubble.append(voiceNode(m, own));
+      mediaURL(m.media_id);
     }
 
     const meta = el('div', 'meta');
@@ -690,23 +691,23 @@
   }
 
   /* ---------------- voice notes ---------------- */
-  const rec = { mr: null, chunks: [], stream: null, startAt: 0, timer: null, wave: null };
+  const rec = { mr: null, chunks: [], stream: null, startAt: 0, timer: null, stopping: false };
 
-  async function startRecording() {
-    try {
-      rec.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) {
-      return toast('الميكروفون مش مسموح');
+  function recorderSupported() {
+    return typeof window.MediaRecorder !== 'undefined' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  }
+  function pickAudioMime() {
+    const list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/ogg;codecs=opus'];
+    for (const t of list) {
+      try { if (MediaRecorder.isTypeSupported(t)) return t; } catch {}
     }
-    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
-    const mime = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
-    rec.chunks = [];
-    rec.mr = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
-    rec.mr.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
-    rec.mr.start(250);
-    rec.startAt = Date.now();
+    return '';
+  }
+
+  function showRecordingUI() {
     $('#recording').hidden = false;
     $('#btn-mic').classList.add('rec');
+    $('#rec-time').textContent = '0:00';
     $('#rec-wave').innerHTML = '';
     for (let i = 0; i < 22; i++) {
       const b = el('i');
@@ -714,35 +715,86 @@
       b.style.animationDuration = (0.7 + Math.random() * 0.6).toFixed(2) + 's';
       $('#rec-wave').append(b);
     }
+    clearInterval(rec.timer);
     rec.timer = setInterval(() => {
       const sec = (Date.now() - rec.startAt) / 1000;
       $('#rec-time').textContent = durText(sec);
-      if (sec > 300) stopRecording(true);
+      if (sec > 240) stopRecording(true);
     }, 200);
   }
 
-  async function stopRecording(send) {
-    if (!rec.mr) return;
-    const duration = (Date.now() - rec.startAt) / 1000;
-    const mr = rec.mr;
-    const done = new Promise((res) => { mr.onstop = res; });
-    try { mr.stop(); } catch {}
-    await done;
+  function finishRecordingUI() {
     clearInterval(rec.timer);
     rec.timer = null;
-    rec.stream.getTracks().forEach((t) => t.stop());
-    const type = mr.mimeType || 'audio/webm';
-    const blob = new Blob(rec.chunks, { type });
-    rec.mr = null;
-    rec.stream = null;
-    rec.chunks = [];
     $('#recording').hidden = true;
     $('#btn-mic').classList.remove('rec');
-    if (!send || duration < 0.6) return;
+    if (rec.stream) {
+      try { rec.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    }
+    rec.stream = null;
+    rec.mr = null;
+    rec.chunks = [];
+    rec.stopping = false;
+  }
+
+  async function startRecording() {
+    if (rec.mr || rec.stopping) return;
+    if (!recorderSupported()) return toast('التسجيل مش مدعوم في المتصفح ده');
+    if (!navigator.onLine) return toast('مفيش نت، التسجيل مش هيتبعت');
+    try {
+      rec.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+      });
+    } catch (e) {
+      const name = e && e.name;
+      return toast(name === 'NotAllowedError' ? 'لازم تسمح للميكروفون من إعدادات المتصفح' : 'مفيش ميكروفون متاح');
+    }
+    const mime = pickAudioMime();
+    try {
+      rec.mr = mime ? new MediaRecorder(rec.stream, { mimeType: mime }) : new MediaRecorder(rec.stream);
+    } catch (e) {
+      finishRecordingUI();
+      return toast('التسجيل مش مدعوم في المتصفح ده');
+    }
+    rec.chunks = [];
+    rec.startAt = Date.now();
+    rec.mr.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+    rec.mr.onerror = () => { toast('حصلت مشكلة في التسجيل'); finishRecordingUI(); };
+    try {
+      rec.mr.start(200);
+    } catch (e) {
+      finishRecordingUI();
+      return toast('التسجيل مش بدأ، جرّب تاني');
+    }
+    showRecordingUI();
+  }
+
+  async function stopRecording(shouldSend) {
+    if (!rec.mr || rec.stopping) return;
+    rec.stopping = true;
+    const mr = rec.mr;
+    const duration = (Date.now() - rec.startAt) / 1000;
+    const mime = (mr.mimeType || 'audio/webm').split(';')[0];
+
+    if (mr.state !== 'inactive') {
+      const stopped = new Promise((res) => { mr.onstop = () => res(true); });
+      try { mr.stop(); } catch { mr.onstop = null; }
+      await Promise.race([stopped, new Promise((res) => setTimeout(res, 1500))]);
+    }
+
+    const chunks = rec.chunks.slice();
+    finishRecordingUI();
+
+    if (!shouldSend) return;
+    if (!chunks.length) return toast('التسجيل فاضي، جرّب تاني');
+    if (duration < 0.7) return toast('التسجيل قصير جداً');
+
+    const blob = new Blob(chunks, { type: mime });
+    toast('بيبعت التسجيل…', 1400);
     try {
       await sendBlob('voice', blob, { duration });
     } catch (e) {
-      toast('التسجيل مبعتش');
+      toast(e && e.code === 'type' ? 'نوع التسجيل مش مدعوم' : 'التسجيل مبعتش، جرّب تاني', 3200);
     }
   }
 
@@ -768,7 +820,11 @@
     remote: null,
     pendingIce: [],
     pendingOffer: null,
+    waiting: null,
     muted: false,
+    held: false,
+    peerHeld: false,
+    speaker: false,
     startedAt: 0,
     tickId: null,
     statId: null,
@@ -779,34 +835,42 @@
     silentSince: 0
   };
 
+  const CALL_LABELS = {
+    outgoing: 'بيرن…',
+    incoming: 'مكالمة جاية',
+    connecting: 'بيوصل…',
+    connected: 'المكالمة شغالة',
+    reconnecting: 'الشبكة بتقطع… بيحاول يرجع',
+    held: 'المكالمة على الانتظار',
+    failed: 'المكالمة مقفلت',
+    ended: 'المكالمة قفلت'
+  };
+
   function setCallState(state, text) {
     call.state = state;
-    const status = $('#call-status');
-    const labels = {
-      outgoing: 'بيرن…',
-      incoming: 'مكالمة جاية',
-      connecting: 'بيوصل…',
-      connected: 'المكالمة شغالة',
-      reconnecting: 'الشبكة بتقطع… بيحاول يرجع',
-      failed: text || 'المكالمة مقفلت',
-      ended: text || 'المكالمة قفلت'
-    };
-    status.textContent = text || labels[state] || '';
     const active = state === 'connected';
-    $('#call-mute').hidden = !(active || state === 'reconnecting' || state === 'connecting');
+    const inCall = active || state === 'reconnecting' || state === 'held' || state === 'connecting';
+    $('#call-status').textContent = text || CALL_LABELS[state] || '';
     $('#call-accept').hidden = state !== 'incoming';
-    $('#call-timer').hidden = !(active || state === 'reconnecting');
+    $('#call-mute').hidden = !inCall;
+    $('#call-speaker').hidden = !inCall;
+    $('#call-hold').hidden = !inCall;
+    $('#call-timer').hidden = !(active || state === 'reconnecting' || state === 'held');
     $('#call-quality').hidden = !active;
+    $('#call-end-label').textContent = state === 'incoming' ? 'رفض' : inCall && state !== 'connecting' ? 'إنهاء' : 'إلغاء';
+    if (state === 'held') $('#call-quality').hidden = true;
   }
 
   function showCall() {
     $('#call-overlay').hidden = false;
+    $('#call-waiting').hidden = true;
     paintPeer();
   }
   function hideCall() {
     $('#call-overlay').hidden = true;
     $('#call-quality').hidden = true;
     $('#call-timer').hidden = true;
+    $('#call-waiting').hidden = true;
   }
 
   async function getMic() {
@@ -814,6 +878,16 @@
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       video: false
     });
+  }
+
+  function applyMuteState() {
+    if (!call.local) return;
+    const on = !call.muted && !call.held;
+    call.local.getAudioTracks().forEach((t) => (t.enabled = on));
+    $('#call-mute').classList.toggle('off', call.muted);
+    $('#call-hold').classList.toggle('on', call.held);
+    const audio = $('#remote-audio');
+    audio.muted = call.held || call.peerHeld;
   }
 
   function newPC() {
@@ -832,11 +906,11 @@
       if (st === 'connected') {
         call.restarts = 0;
         clearTimeout(call.restartId);
-        setCallState('connected');
+        if (!call.held) setCallState('connected');
         startCallTimer();
         startStats();
       } else if (st === 'disconnected') {
-        if (call.state === 'connected') {
+        if (call.state === 'connected' || call.state === 'held') {
           setCallState('reconnecting');
           scheduleRestart();
         }
@@ -861,9 +935,13 @@
   async function startCall() {
     if (call.state !== 'idle') return;
     if (!S.other) return toast('لسه مفيش حساب تاني');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('المتصفح ده مش بيدعم المكالمات');
     if (!S.online.includes(S.other.slot)) toast('مش متصل دلوقتي، هنجرب برضه');
     call.role = 'caller';
     call.restarts = 0;
+    call.muted = false;
+    call.held = false;
+    call.peerHeld = false;
     setCallState('outgoing');
     showCall();
     try {
@@ -871,7 +949,8 @@
     } catch (e) {
       hideCall();
       setCallState('idle');
-      return toast('الميكروفون مش مسموح');
+      const name = e && e.name;
+      return toast(name === 'NotAllowedError' ? 'لازم تسمح للميكروفون من إعدادات المتصفح' : 'مفيش ميكروفون متاح');
     }
     const pc = newPC();
     call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
@@ -884,9 +963,12 @@
     }, 45000);
   }
 
-  async function acceptCall() {
-    if (call.state !== 'incoming' || !call.pendingOffer) return;
+  async function acceptCall(offer) {
+    const payload = offer || call.pendingOffer;
+    if (!payload) return;
     clearTimeout(call.ringId);
+    call.waiting = null;
+    $('#call-waiting').hidden = true;
     setCallState('connecting');
     try {
       call.local = await getMic();
@@ -897,12 +979,13 @@
     }
     const pc = newPC();
     call.local.getTracks().forEach((t) => pc.addTrack(t, call.local));
-    await pc.setRemoteDescription({ type: 'offer', sdp: call.pendingOffer.sdp });
+    await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
     flushIce();
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     wsSend({ type: 'call', action: 'answer', payload: { sdp: pc.localDescription.sdp, type: 'answer' } });
     call.pendingOffer = null;
+    applyMuteState();
   }
 
   function declineCall() {
@@ -949,16 +1032,22 @@
           const answer = await call.pc.createAnswer();
           await call.pc.setLocalDescription(answer);
           wsSend({ type: 'call', action: 'answer', payload: { sdp: call.pc.localDescription.sdp, type: 'answer' } });
-          setCallState('reconnecting');
         } catch (e) {}
         return;
       }
       if (call.state !== 'idle') {
-        if (call.state !== 'incoming') wsSend({ type: 'call', action: 'busy' });
+        if (call.state === 'incoming') return;
+        // a second call while we are already in one: show call waiting
+        call.waiting = payload;
+        $('#call-waiting').hidden = false;
+        if (navigator.vibrate) navigator.vibrate([300, 200, 300]);
         return;
       }
       call.role = 'callee';
       call.pendingOffer = payload;
+      call.muted = false;
+      call.held = false;
+      call.peerHeld = false;
       setCallState('incoming');
       showCall();
       if (navigator.vibrate) navigator.vibrate([400, 250, 400, 250, 400]);
@@ -985,6 +1074,17 @@
       if (!msg.payload) return;
       if (call.pc && call.pc.remoteDescription) call.pc.addIceCandidate(msg.payload).catch(() => {});
       else call.pendingIce.push(msg.payload);
+      return;
+    }
+    if (action === 'hold') {
+      const held = !!(msg.payload && msg.payload.held);
+      call.peerHeld = held;
+      applyMuteState();
+      if (held) {
+        if (call.state === 'connected') $('#call-status').textContent = 'الطرف التاني حط المكالمة على الانتظار';
+      } else if (call.state === 'connected') {
+        $('#call-status').textContent = CALL_LABELS.connected;
+      }
       return;
     }
     if (action === 'decline') {
@@ -1015,7 +1115,7 @@
   }
 
   function startCallTimer() {
-    clearInterval(call.tickId);
+    if (call.tickId) return;
     call.startedAt = Date.now();
     const box = $('#call-timer');
     box.hidden = false;
@@ -1026,10 +1126,10 @@
   }
 
   function startStats() {
-    clearInterval(call.statId);
+    if (call.statId) return;
     call.lastPackets = null;
     call.statId = setInterval(async () => {
-      if (!call.pc || call.pc.connectionState !== 'connected') return;
+      if (!call.pc || call.pc.connectionState !== 'connected' || call.held) return;
       let report;
       try { report = await call.pc.getStats(); } catch { return; }
       let inbound = null;
@@ -1067,10 +1167,36 @@
   function toggleMute() {
     if (!call.local) return;
     call.muted = !call.muted;
-    call.local.getAudioTracks().forEach((t) => (t.enabled = !call.muted));
-    const btn = $('#call-mute');
-    btn.classList.toggle('off', call.muted);
-    toast(call.muted ? 'الميكروفون مكتوم' : 'الميكروفون رجع');
+    applyMuteState();
+    toast(call.muted ? 'الميكروفون مكتوم' : 'الميكروفون رجع', 1500);
+  }
+
+  async function toggleSpeaker() {
+    const audio = $('#remote-audio');
+    call.speaker = !call.speaker;
+    $('#call-speaker').classList.toggle('on', call.speaker);
+    if (typeof audio.setSinkId === 'function') {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const outs = devices.filter((d) => d.kind === 'audiooutput');
+        const pick = call.speaker
+          ? outs.find((d) => /speaker|external|سماعة خارجية/i.test(d.label)) || outs[outs.length - 1]
+          : outs.find((d) => /earpiece|receiver|سماعة أذن/i.test(d.label)) || outs[0];
+        if (pick) await audio.setSinkId(pick.deviceId);
+        toast(call.speaker ? 'على السماعة الخارجية' : 'على سماعة الأذن', 1600);
+        return;
+      } catch {}
+    }
+    toast(call.speaker ? 'الصوت على السماعة: غيّره من زرار الصوت في الموبايل' : 'الصوت على سماعة الأذن: غيّره من زرار الصوت في الموبايل', 2600);
+  }
+
+  function toggleHold() {
+    if (call.state !== 'connected' && call.state !== 'held') return;
+    call.held = !call.held;
+    applyMuteState();
+    setCallState(call.held ? 'held' : 'connected');
+    wsSend({ type: 'call', action: 'hold', payload: { held: call.held } });
+    toast(call.held ? 'المكالمة على الانتظار' : 'رجعت للمكالمة', 1600);
   }
 
   function endCall(stateText, msg) {
@@ -1088,6 +1214,7 @@
     if (call.pc) { try { call.pc.close(); } catch {} }
     const audio = $('#remote-audio');
     audio.srcObject = null;
+    audio.muted = false;
     Object.assign(call, {
       state: 'idle',
       role: null,
@@ -1096,13 +1223,26 @@
       remote: null,
       pendingIce: [],
       pendingOffer: null,
+      waiting: null,
       muted: false,
+      held: false,
+      peerHeld: false,
       restarts: 0,
       lastPackets: null,
-      silentSince: 0
+      silentSince: 0,
+      startedAt: 0
     });
-    $('#call-mute').classList.remove('off');
+    ['#call-mute', '#call-hold', '#call-speaker'].forEach((sel) => $(sel).classList.remove('off', 'on'));
     hideCall();
+  }
+
+  async function answerWaiting() {
+    const offer = call.waiting;
+    if (!offer) return;
+    wsSend({ type: 'call', action: 'end' });
+    cleanupCall();
+    call.pendingOffer = offer;
+    await acceptCall(offer);
   }
 
   /* ---------------- settings ---------------- */
@@ -1212,8 +1352,19 @@
 
     $('#btn-call').addEventListener('click', startCall);
     $('#call-accept').addEventListener('click', acceptCall);
-    $('#call-end').addEventListener('click', () => endCall('ended', null));
+    $('#call-end').addEventListener('click', () => {
+      if (call.state === 'incoming') return declineCall();
+      endCall('ended', null);
+    });
     $('#call-mute').addEventListener('click', toggleMute);
+    $('#call-speaker').addEventListener('click', toggleSpeaker);
+    $('#call-hold').addEventListener('click', toggleHold);
+    $('#call-waiting-accept').addEventListener('click', answerWaiting);
+    $('#call-waiting-decline').addEventListener('click', () => {
+      wsSend({ type: 'call', action: 'decline' });
+      call.waiting = null;
+      $('#call-waiting').hidden = true;
+    });
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
