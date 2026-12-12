@@ -1,4 +1,5 @@
-const CACHE = 'chatlove-v2';
+const CACHE = 'chatlove-v3';
+const API = 'https://chat-love.gabaly-platform.workers.dev';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'assets/icon.svg', 'assets/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -22,4 +23,74 @@ self.addEventListener('fetch', (e) => {
       })
       .catch(() => caches.match(e.request).then((hit) => hit || caches.match('index.html')))
   );
+});
+
+/* ---------- notifications ---------- */
+function idbGet(key) {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open('chatlove', 1);
+      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('kv')) r.result.createObjectStore('kv'); };
+      r.onsuccess = () => {
+        try {
+          const tx = r.result.transaction('kv', 'readonly');
+          const g = tx.objectStore('kv').get(key);
+          g.onsuccess = () => res(g.result || null);
+          g.onerror = () => res(null);
+        } catch { res(null); }
+      };
+      r.onerror = () => res(null);
+    } catch { res(null); }
+  });
+}
+
+async function apiGet(path, token) {
+  const r = await fetch(API + path, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) return null;
+  return r.json();
+}
+
+self.addEventListener('push', (e) => {
+  e.waitUntil((async () => {
+    let title = 'Chat Love';
+    let body = 'وصلتك رسالة جديدة';
+    try {
+      const token = await idbGet('token');
+      if (token) {
+        const st = await apiGet('/api/state', token);
+        if (st && st.me) {
+          const fromOther = st.last_message && st.last_message.slot !== st.me.slot;
+          if (fromOther) {
+            title = st.other ? st.other.display : title;
+            const last = await apiGet('/api/messages?limit=1', token);
+            const m = last && last.messages && last.messages[last.messages.length - 1];
+            if (m && m.slot !== st.me.slot) {
+              body = m.kind === 'text' ? m.body : m.kind === 'image' ? '📷 صورة' : '🎤 رسالة صوتية';
+            }
+          }
+        }
+      }
+    } catch {}
+    await self.registration.showNotification(title, {
+      body,
+      icon: 'assets/icon-192.png',
+      badge: 'assets/icon-192.png',
+      dir: 'rtl',
+      lang: 'ar',
+      tag: 'chatlove',
+      renotify: true,
+      data: { url: './' }
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of list) {
+      if (c.url.includes('chat-love')) return c.focus();
+    }
+    return self.clients.openWindow('./');
+  })());
 });
