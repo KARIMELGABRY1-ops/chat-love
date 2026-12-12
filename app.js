@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const API_BASE = 'https://chat-love.gabaly-platform.workers.dev';
+  const API_BASE = localStorage.getItem('cl.api') || 'https://chat-love.gabaly-platform.workers.dev';
   const LS_TOKEN = 'cl.token';
 
   const $ = (s, r = document) => r.querySelector(s);
@@ -36,7 +36,11 @@
     peerTypingTimer: null,
     tmp: 0,
     unread: 0,
-    registrationOpen: false
+    registrationOpen: false,
+    replyTo: null,
+    caret: 0,
+    theme: localStorage.getItem('cl.theme') || 'light',
+    wall: localStorage.getItem('cl.wall') || '0'
   };
 
   /* ---------------- api ---------------- */
@@ -129,6 +133,7 @@
   }
 
   async function boot() {
+    applyTheme();
     try {
       const info = await api('/api/info');
       S.registrationOpen = !!info.open;
@@ -306,20 +311,16 @@
         $('#messages-inner').append(empty);
         return;
       }
-      let lastDay = '';
       let unreadShown = false;
       const inner = $('#messages-inner');
       for (const m of messages) {
-        const dk = dayKey(m.created_at);
-        if (dk !== lastDay) {
-          inner.append(daySep(m.created_at));
-          lastDay = dk;
-        }
+        const node = addMessage(m, false, true);
         if (!unreadShown && S.lastReadId && m.id > S.lastReadId && m.slot !== S.me.slot) {
-          inner.append(unreadDivider());
+          const d = unreadDivider();
+          if (node && node._node) inner.insertBefore(d, node._node);
+          else inner.append(d);
           unreadShown = true;
         }
-        addMessage(m, false);
       }
       scrollToBottom(true);
       ackIncoming(messages);
@@ -344,8 +345,9 @@
     return d;
   }
 
-  function addMessage(m, animate) {
+  function addMessage(m, animate, skipDay) {
     if (S.byId.has(m.id)) return S.byId.get(m.id);
+    const prev = S.msgs[S.msgs.length - 1];
     S.msgs.push(m);
     S.byId.set(m.id, m);
     const node = messageNode(m);
@@ -354,6 +356,9 @@
     const emptyNode = inner.querySelector('.empty');
     if (emptyNode) emptyNode.remove();
     const stick = nearBottom();
+    if (!skipDay && (!prev || dayKey(prev.created_at) !== dayKey(m.created_at))) {
+      inner.append(daySep(m.created_at));
+    }
     inner.append(node);
     if (animate !== false && stick) scrollToBottom();
     return m;
@@ -380,11 +385,47 @@
     return span;
   }
 
+  const SVG_CALL = '<svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.5 15.5 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.58 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .58 3.6 1 1 0 0 1-.25 1z"/></svg>';
+
+  function callInfo(m) {
+    try { return JSON.parse(m.body || '{}') || {}; } catch { return {}; }
+  }
+
   function messageNode(m) {
     const own = m.slot === S.me.slot;
     const row = el('div', 'row ' + (own ? 'own' : 'other'));
     const bubble = el('div', 'bubble');
     if (m.pending) bubble.classList.add('pending');
+
+    if (m.kind === 'call') {
+      row.className = 'row systemrow';
+      const info = callInfo(m);
+      const card = el('div', 'call-log ' + (info.s === 'ended' ? 'ok' : 'missed'));
+      const icon = el('span', 'cl-icon');
+      icon.innerHTML = SVG_CALL;
+      card.append(icon);
+      card.append(el('span', 'cl-label', info.s === 'ended' ? 'مكالمة صوتية' : info.s === 'declined' ? 'مكالمة مرفوضة' : 'مكالمة فائتة'));
+      if (info.s === 'ended' && info.d) card.append(el('span', 'cl-dur', durText(info.d)));
+      card.append(el('span', 'cl-time', timeText(m.created_at)));
+      row.append(card);
+      return row;
+    }
+
+    if (m.deleted) {
+      bubble.classList.add('deleted');
+      bubble.append(el('span', 'txt', own ? 'إنت مسحت الرسالة دي' : 'الرسالة دي اتمسحت'));
+      row.append(bubble);
+      return row;
+    }
+
+    if (m.reply_to) {
+      const q = findMsg(m.reply_to);
+      const quote = el('div', 'quote');
+      quote.append(el('span', 'q-name', q ? (q.slot === S.me.slot ? 'إنت' : (S.other ? S.other.display : '')) : ''));
+      quote.append(el('span', 'q-text', q ? snippet(q) : 'الرسالة الأصلية مش موجودة'));
+      if (q) quote.addEventListener('click', (e) => { e.stopPropagation(); jumpTo(q.id); });
+      bubble.append(quote);
+    }
 
     if (m.kind === 'text') {
       bubble.append(el('span', 'txt', m.body || ''));
@@ -413,17 +454,100 @@
     } else if (m.kind === 'voice') {
       bubble.append(voiceNode(m, own));
       mediaURL(m.media_id);
+    } else if (m.kind === 'doc') {
+      bubble.classList.add('doc');
+      const a = el('a', 'doc-row');
+      a.href = '#';
+      a.append(el('span', 'doc-icon', '📄'));
+      const meta2 = el('div', 'doc-meta');
+      meta2.append(el('span', 'doc-name', m.body || 'ملف'));
+      meta2.append(el('span', 'doc-sub', 'دوس تفتحه'));
+      a.append(meta2);
+      a.addEventListener('click', (e) => { e.preventDefault(); openMediaFile(m); });
+      bubble.append(a);
+    } else if (m.kind === 'location') {
+      bubble.classList.add('loc');
+      const parts = String(m.body || '').split(',');
+      const lat = parts[0], lng = parts[1];
+      const card = el('div', 'loc-card');
+      card.append(el('div', 'loc-pin', '📍'));
+      const txt = el('div', 'loc-text');
+      txt.append(el('div', 'loc-title', 'الموقع اللي أنا فيه'));
+      txt.append(el('div', 'loc-sub', 'افتح الخريطة تشوفه'));
+      card.append(txt);
+      const link = el('a', 'loc-open', 'الخريطة');
+      link.href = 'https://maps.google.com/?q=' + lat + ',' + lng;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      card.append(link);
+      bubble.append(card);
     }
 
     const meta = el('div', 'meta');
     meta.append(el('span', null, m.pending ? '…' : timeText(m.created_at)));
+    if (m.edited_at) meta.append(el('span', 'edited', 'اتعدلت'));
     const t = ticksNode(m);
     if (t) meta.append(t);
     bubble.append(meta);
+
+    const rmap = m.reactions || {};
+    const rkeys = Object.keys(rmap).filter((k) => rmap[k]);
+    if (rkeys.length) {
+      const bar = el('div', 'reactions');
+      for (const k of rkeys) {
+        const chip = el('span', 'chip', rmap[k]);
+        if (String(S.me.slot) === k) chip.classList.add('mine');
+        bar.append(chip);
+      }
+      bubble.append(bar);
+    }
+
     row.append(bubble);
+    if (!m.pending && typeof m.id === 'number') {
+      bubble.addEventListener('contextmenu', (e) => { e.preventDefault(); openActions(m); });
+      attachLongPress(bubble, () => openActions(m));
+      attachSwipe(row, () => setReply(m));
+    }
     return row;
   }
 
+  function attachLongPress(node, fn) {
+    let t = null, sx = 0, sy = 0, moved = false;
+    node.addEventListener('touchstart', (e) => {
+      const p = e.touches[0];
+      sx = p.clientX; sy = p.clientY; moved = false;
+      clearTimeout(t);
+      t = setTimeout(() => { if (!moved) { try { navigator.vibrate && navigator.vibrate(12); } catch {} fn(); } }, 450);
+    }, { passive: true });
+    node.addEventListener('touchmove', (e) => {
+      const p = e.touches[0];
+      if (Math.abs(p.clientX - sx) > 10 || Math.abs(p.clientY - sy) > 10) { moved = true; clearTimeout(t); }
+    }, { passive: true });
+    node.addEventListener('touchend', () => clearTimeout(t));
+    node.addEventListener('touchcancel', () => clearTimeout(t));
+  }
+
+  function attachSwipe(row, fn) {
+    let sx = 0, sy = 0, active = false, fired = false;
+    row.addEventListener('touchstart', (e) => {
+      const p = e.touches[0];
+      sx = p.clientX; sy = p.clientY; active = true; fired = false;
+    }, { passive: true });
+    row.addEventListener('touchmove', (e) => {
+      if (!active || fired) return;
+      const p = e.touches[0];
+      const dx = p.clientX - sx, dy = p.clientY - sy;
+      if (Math.abs(dy) > Math.abs(dx) + 6) return;
+      if (Math.abs(dx) > 58) {
+        fired = true; active = false;
+        try { navigator.vibrate && navigator.vibrate(10); } catch {}
+        fn();
+      }
+    }, { passive: true });
+    row.addEventListener('touchend', () => { active = false; });
+  }
+
+  let currentAudio = null;
   function voiceNode(m, own) {
     const wrap = el('div', 'voice');
     const btn = el('button');
@@ -459,7 +583,8 @@
         audio.addEventListener('play', () => { btn.innerHTML = SVG_PAUSE; tick(); });
       }
       if (audio.paused) {
-        document.querySelectorAll('audio').forEach((a) => a !== audio && a.pause());
+        if (currentAudio && currentAudio !== audio) { try { currentAudio.pause(); } catch {} }
+        currentAudio = audio;
         audio.play().catch(() => toast('مش قادر يشغل الصوت'));
       } else {
         audio.pause();
@@ -577,6 +702,9 @@
       case 'accounts':
         refreshState();
         break;
+      case 'update':
+        if (msg.message) applyUpdate(msg.message);
+        break;
       case 'call':
         onCallMessage(msg);
         break;
@@ -667,7 +795,9 @@
     scrollToBottom();
 
     try {
-      const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'text', body: text } });
+      const reply = S.replyTo ? S.replyTo.id : null;
+      clearReply();
+      const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'text', body: text, reply_to: reply } });
       node.remove();
       if (!S.byId.has(message.id)) addMessage(message);
     } catch (e) {
@@ -679,22 +809,54 @@
 
   async function sendBlob(kind, blob, extra) {
     const up = await api('/api/upload', { method: 'POST', raw: blob, contentType: blob.type || 'application/octet-stream' });
-    const { message } = await api('/api/messages', { method: 'POST', body: { kind, media_id: up.id, duration: extra && extra.duration } });
+    const reply = S.replyTo ? S.replyTo.id : null;
+    clearReply();
+    const { message } = await api('/api/messages', {
+      method: 'POST',
+      body: { kind, media_id: up.id, duration: extra && extra.duration, name: extra && extra.name, reply_to: reply }
+    });
     if (!S.byId.has(message.id)) addMessage(message);
   }
 
-  async function handleFile(file) {
+  async function handleFile(file, forceDoc) {
     if (!file) return;
+    const type = file.type || '';
+    const cap = 6 * 1024 * 1024;
     try {
-      const blob = await compressImage(file);
-      await sendBlob('image', blob);
+      if (!forceDoc && type.startsWith('video/')) {
+        if (file.size > cap) return toast('الفيديو كبير، خليه أقل من 6 ميجا');
+        toast('بيبعت الفيديو…', 1600);
+        await sendBlob('video', file, { name: file.name });
+        return;
+      }
+      if (!forceDoc && type.startsWith('image/')) {
+        const blob = await compressImage(file);
+        await sendBlob('image', blob);
+        return;
+      }
+      if (file.size > cap) return toast('الملف كبير، خليه أقل من 6 ميجا');
+      toast('بيبعت الملف…', 1600);
+      await sendBlob('doc', file, { name: file.name || 'ملف' });
     } catch (e) {
-      toast('الصورة مبعتتش');
+      toast(e && e.code === 'too_large' ? 'الملف كبير أوي' : e && e.code === 'type' ? 'النوع ده مش مدعوم' : 'مبعتش، جرّب تاني');
     }
   }
 
+  async function imageBitmap(file) {
+    if (typeof createImageBitmap === 'function') {
+      try { return await createImageBitmap(file); } catch {}
+    }
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('img')); };
+      img.src = url;
+    });
+  }
+
   async function compressImage(file) {
-    const bitmap = await createImageBitmap(file);
+    const bitmap = await imageBitmap(file);
     const max = 1500;
     const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
     const w = Math.round(bitmap.width * scale);
@@ -851,7 +1013,9 @@
     restartId: null,
     restarts: 0,
     lastPackets: null,
-    silentSince: 0
+    silentSince: 0,
+    logged: false,
+    declined: false
   };
 
   const CALL_LABELS = {
@@ -987,7 +1151,7 @@
   }
 
   async function acceptCall(offer) {
-    const payload = offer || call.pendingOffer;
+    const payload = offer && offer.sdp ? offer : call.pendingOffer;
     if (!payload) return;
     clearTimeout(call.ringId);
     call.waiting = null;
@@ -1112,6 +1276,7 @@
     }
     if (action === 'decline') {
       if (call.state !== 'idle') {
+        call.declined = true;
         cleanupCall();
         toast('مردش على المكالمة');
       }
@@ -1229,6 +1394,16 @@
   }
 
   function cleanupCall() {
+    if (call.role === 'caller' && call.state !== 'idle' && !call.logged) {
+      call.logged = true;
+      const outcome = call.state === 'connected' || call.state === 'held' || call.state === 'reconnecting'
+        ? 'ended'
+        : call.declined ? 'declined' : 'missed';
+      const secs = call.startedAt ? Math.round((Date.now() - call.startedAt) / 1000) : 0;
+      api('/api/messages', { method: 'POST', body: { kind: 'call', body: JSON.stringify({ s: outcome, d: secs }) } })
+        .then(({ message }) => { if (message && !S.byId.has(message.id)) addMessage(message); })
+        .catch(() => {});
+    }
     clearTimeout(call.ringId);
     clearTimeout(call.restartId);
     clearInterval(call.tickId);
@@ -1253,7 +1428,10 @@
       restarts: 0,
       lastPackets: null,
       silentSince: 0,
-      startedAt: 0
+      speaker: false,
+      startedAt: 0,
+      logged: false,
+      declined: false
     });
     ['#call-mute', '#call-hold', '#call-speaker'].forEach((sel) => $(sel).classList.remove('off', 'on'));
     hideCall();
@@ -1298,11 +1476,13 @@
 
   function insertAtCaret(text) {
     const input = $('#input');
-    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
-    const end = input.selectionEnd == null ? input.value.length : input.selectionEnd;
-    input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    const focused = document.activeElement === input;
+    const v = input.value;
+    let start = focused && input.selectionStart != null ? input.selectionStart : Math.min(S.caret || 0, v.length);
+    let end = focused && input.selectionEnd != null ? input.selectionEnd : start;
+    input.value = v.slice(0, start) + text + v.slice(end);
     const pos = start + text.length;
-    input.focus();
+    S.caret = pos;
     try { input.setSelectionRange(pos, pos); } catch {}
     autosize();
     refreshComposer();
@@ -1336,7 +1516,9 @@
   async function sendSticker(file) {
     closePanel();
     try {
-      const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'sticker', body: file } });
+      const reply = S.replyTo ? S.replyTo.id : null;
+      clearReply();
+      const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'sticker', body: file, reply_to: reply } });
       if (!S.byId.has(message.id)) addMessage(message);
     } catch (e) {
       toast('الستيكر مبعتش');
@@ -1349,14 +1531,16 @@
 
   async function openCamera() {
     if (!camSupported()) return toast('الكاميرا مش مدعومة في المتصفح ده');
+    const vc = { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
     try {
-      cam.stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
-        audio: true
-      });
+      cam.stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: true });
     } catch (e) {
-      const name = e && e.name;
-      return toast(name === 'NotAllowedError' ? 'لازم تسمح للكاميرا من إعدادات المتصفح' : 'الكاميرا مش متاحة');
+      try {
+        cam.stream = await navigator.mediaDevices.getUserMedia({ video: vc });
+      } catch (e2) {
+        const name = (e2 && e2.name) || (e && e.name);
+        return toast(name === 'NotAllowedError' ? 'لازم تسمح للكاميرا من إعدادات المتصفح' : 'الكاميرا مش متاحة');
+      }
     }
     const v = $('#cam-video');
     v.srcObject = cam.stream;
@@ -1567,7 +1751,7 @@
 
   async function uploadAvatar(file) {
     try {
-      const bitmap = await createImageBitmap(file);
+      const bitmap = await imageBitmap(file);
       const size = 512;
       const canvas = document.createElement('canvas');
       canvas.width = size;
@@ -1587,6 +1771,526 @@
     }
   }
 
+  /* ================= sheets, reply, actions ================= */
+  function findMsg(id) { return S.byId.get(id) || null; }
+
+  function snippet(m) {
+    if (!m) return '';
+    if (m.deleted) return 'رسالة اتمسحت';
+    switch (m.kind) {
+      case 'text': return m.body || '';
+      case 'image': return '📷 صورة';
+      case 'video': return '🎥 فيديو';
+      case 'voice': return '🎤 رسالة صوتية';
+      case 'sticker': return 'ستيكر';
+      case 'doc': return '📄 ' + (m.body || 'ملف');
+      case 'location': return '📍 الموقع';
+      case 'call': return '📞 مكالمة';
+      default: return '';
+    }
+  }
+
+  function sheet(id, build) {
+    const old = document.getElementById(id);
+    if (old) old.remove();
+    const node = el('div', 'sheet-wrap');
+    node.id = id;
+    node.innerHTML = '<div class="sheet-backdrop"></div><div class="sheet"><div class="sheet-handle"></div><div class="sheet-body"></div></div>';
+    document.body.append(node);
+    build(node.querySelector('.sheet-body'), node);
+    node.querySelector('.sheet-backdrop').addEventListener('click', () => node.remove());
+    return node;
+  }
+
+  function replyBar() {
+    let bar = $('#reply-bar');
+    if (bar) return bar;
+    bar = el('div', 'reply-bar');
+    bar.id = 'reply-bar';
+    bar.hidden = true;
+    bar.innerHTML = '<div class="rq"><span class="rq-name"></span><span class="rq-text"></span></div><button class="rq-x" type="button" aria-label="إلغاء">✕</button>';
+    const composer = $('.composer');
+    composer.parentNode.insertBefore(bar, composer);
+    bar.querySelector('.rq-x').addEventListener('click', clearReply);
+    return bar;
+  }
+
+  function setReply(m) {
+    if (!m || m.deleted) return;
+    S.replyTo = m;
+    const bar = replyBar();
+    bar.hidden = false;
+    bar.querySelector('.rq-name').textContent = m.slot === S.me.slot ? 'إنت' : (S.other ? S.other.display : '');
+    bar.querySelector('.rq-text').textContent = snippet(m);
+    try { navigator.vibrate && navigator.vibrate(8); } catch {}
+  }
+  function clearReply() {
+    S.replyTo = null;
+    const b = $('#reply-bar');
+    if (b) b.hidden = true;
+  }
+
+  async function jumpTo(id) {
+    let m = findMsg(id);
+    if (!m) {
+      try {
+        const { messages } = await api('/api/messages?before=' + (id + 1) + '&limit=60');
+        if (messages && messages.length) {
+          S.msgs = [];
+          S.byId.clear();
+          $('#messages-inner').innerHTML = '';
+          for (const x of messages) addMessage(x, false, true);
+          m = findMsg(id);
+        }
+      } catch {}
+    }
+    if (!m || !m._node) return toast('الرسالة دي مش في الشات دلوقتي');
+    m._node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    m._node.classList.add('flash');
+    setTimeout(() => { if (m._node) m._node.classList.remove('flash'); }, 1400);
+  }
+
+  function applyUpdate(m) {
+    const cur = S.byId.get(m.id);
+    if (!cur) return;
+    const visible = !(m.hidden_for || []).includes(S.me.slot);
+    Object.assign(cur, m);
+    if (!visible) {
+      if (cur._node) cur._node.remove();
+      S.byId.delete(m.id);
+      S.msgs = S.msgs.filter((x) => x.id !== m.id);
+      return;
+    }
+    if (cur._node) {
+      const fresh = messageNode(cur);
+      cur._node.replaceWith(fresh);
+      cur._node = fresh;
+    }
+  }
+
+  async function copyText(t) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(t);
+      else {
+        const ta = el('textarea');
+        ta.value = t;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.append(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      toast('اتنسخت');
+    } catch { toast('مش قادر ينسخ'); }
+  }
+
+  async function openMediaFile(m) {
+    if (!m.media_id) return toast('الملف مش موجود');
+    const u = await mediaURL(m.media_id);
+    if (!u) return toast('الملف مش موجود');
+    window.open(u, '_blank');
+  }
+
+  async function reactTo(m, emoji) {
+    try {
+      const { message } = await api('/api/messages/' + m.id + '/react', { method: 'POST', body: { emoji } });
+      applyUpdate(message);
+    } catch { toast('التفاعل مبعتش'); }
+  }
+
+  async function toggleStar(m, on) {
+    try {
+      const { message } = await api('/api/messages/' + m.id + '/star', { method: 'POST', body: { on } });
+      applyUpdate(message);
+      toast(on ? 'اتحفظت في المنجمة' : 'اتشالت من المنجمة', 1600);
+    } catch { toast('مش قادر'); }
+  }
+
+  function editSheet(m) {
+    sheet('sheet-edit', (body, node) => {
+      body.append(el('h3', 'sheet-h', 'عدّل الرسالة'));
+      const ta = el('textarea', 'edit-area');
+      ta.value = m.body || '';
+      ta.rows = 3;
+      body.append(ta);
+      const save = el('button', 'btn-primary', 'حفظ');
+      save.type = 'button';
+      save.addEventListener('click', async () => {
+        const text = ta.value.trim();
+        if (!text) return toast('الرسالة فاضية');
+        save.disabled = true;
+        try {
+          const { message } = await api('/api/messages/' + m.id + '/edit', { method: 'POST', body: { body: text } });
+          applyUpdate(message);
+          node.remove();
+        } catch {
+          save.disabled = false;
+          toast('التعديل مبعتش');
+        }
+      });
+      body.append(save);
+      setTimeout(() => ta.focus(), 150);
+    });
+  }
+
+  function deleteSheet(m) {
+    const own = m.slot === S.me.slot;
+    sheet('sheet-del', (body, node) => {
+      body.append(el('h3', 'sheet-h', 'تمسح الرسالة؟'));
+      const list = el('div', 'act-list');
+      const mk = (label, fn, cls) => {
+        const b = el('button', 'act-item' + (cls ? ' ' + cls : ''), label);
+        b.type = 'button';
+        b.addEventListener('click', () => { node.remove(); fn(); });
+        list.append(b);
+      };
+      mk('حذف عندي بس', async () => {
+        try {
+          const { message } = await api('/api/messages/' + m.id + '/delete', { method: 'POST', body: { scope: 'me' } });
+          applyUpdate(message);
+          toast('اتمسحت عندك');
+        } catch { toast('مش قادر'); }
+      });
+      if (own) mk('حذف عند الكل', async () => {
+        try {
+          const { message } = await api('/api/messages/' + m.id + '/delete', { method: 'POST', body: { scope: 'all' } });
+          applyUpdate(message);
+          toast('اتمسحت للطرفين');
+        } catch { toast('مش قادر'); }
+      }, 'danger');
+      body.append(list);
+    });
+  }
+
+  function openActions(m) {
+    const own = m.slot === S.me.slot;
+    const starred = (m.starred || []).includes(S.me.slot);
+    sheet('sheet-msg', (body, node) => {
+      const head = el('div', 'act-head');
+      head.append(el('span', 'act-from', own ? 'إنت' : (S.other ? S.other.display : '')));
+      head.append(el('span', 'act-text', snippet(m)));
+      body.append(head);
+
+      const reacts = el('div', 'act-reacts');
+      for (const e of QUICK_REACTIONS) {
+        const b = el('button', 'act-emoji', e);
+        b.type = 'button';
+        b.addEventListener('click', () => { node.remove(); reactTo(m, e); });
+        reacts.append(b);
+      }
+      body.append(reacts);
+
+      const list = el('div', 'act-list');
+      const item = (label, fn, cls) => {
+        const b = el('button', 'act-item' + (cls ? ' ' + cls : ''), label);
+        b.type = 'button';
+        b.addEventListener('click', () => { node.remove(); fn(); });
+        list.append(b);
+      };
+      item('رد', () => setReply(m));
+      if (m.kind === 'text' && !m.deleted) item('نسخ', () => copyText(m.body || ''));
+      if (m.kind === 'doc' || m.kind === 'image' || m.kind === 'video') item('فتح / حفظ', () => openMediaFile(m));
+      item(starred ? 'شيل النجمة' : 'نجمة', () => toggleStar(m, !starred));
+      if (own && m.kind === 'text' && !m.deleted) item('تعديل', () => editSheet(m));
+      item('حذف', () => deleteSheet(m), 'danger');
+      body.append(list);
+    });
+  }
+
+  const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🙏'];
+
+  /* ================= search / starred / gallery / info ================= */
+  function openSearch() {
+    sheet('sheet-search', (body, node) => {
+      body.append(el('h3', 'sheet-h', 'دوّر في الشات'));
+      const input = el('input', 'search-input');
+      input.type = 'search';
+      input.placeholder = 'كلمة أو جزء منها…';
+      body.append(input);
+      const out = el('div', 'search-out');
+      body.append(out);
+      let t = null;
+      const run = async () => {
+        const q = input.value.trim();
+        out.innerHTML = '';
+        if (q.length < 2) return;
+        try {
+          const { messages } = await api('/api/search?q=' + encodeURIComponent(q));
+          if (!messages.length) { out.append(el('div', 'sheet-note', 'مفيش نتايج')); return; }
+          for (const m of messages.slice().reverse()) {
+            const r = el('button', 'res');
+            r.type = 'button';
+            const d = el('span', 'res-day', dayText(m.created_at));
+            const x = el('span', 'res-text', snippet(m));
+            r.append(d, x);
+            r.addEventListener('click', () => { node.remove(); jumpTo(m.id); });
+            out.append(r);
+          }
+        } catch { out.append(el('div', 'sheet-note', 'البحث مش شغال دلوقتي')); }
+      };
+      input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 300); });
+      setTimeout(() => input.focus(), 160);
+    });
+  }
+
+  function messageRowButton(m, onPick) {
+    const r = el('button', 'res');
+    r.type = 'button';
+    r.append(el('span', 'res-day', dayText(m.created_at)));
+    r.append(el('span', 'res-text', snippet(m)));
+    r.addEventListener('click', () => onPick(m));
+    return r;
+  }
+
+  async function openStarred() {
+    const node = sheet('sheet-star', (body) => {
+      body.append(el('h3', 'sheet-h', 'الرسايل المنجمة'));
+      body.append(el('div', 'sheet-note', 'بيبعت…'));
+    });
+    try {
+      const { messages } = await api('/api/starred');
+      const body = node.querySelector('.sheet-body');
+      body.innerHTML = '';
+      body.append(el('h3', 'sheet-h', 'الرسايل المنجمة'));
+      if (!messages.length) return body.append(el('div', 'sheet-note', 'مفيش رسايل منجمة لسه'));
+      const out = el('div', 'search-out');
+      for (const m of messages.slice().reverse()) out.append(messageRowButton(m, (x) => { node.remove(); jumpTo(x.id); }));
+      body.append(out);
+    } catch {
+      node.remove();
+      toast('مش قادر يجيب المنجمة');
+    }
+  }
+
+  async function openGallery() {
+    const node = sheet('sheet-gal', (body) => {
+      body.append(el('h3', 'sheet-h', 'الوسائط والملفات'));
+      body.append(el('div', 'sheet-note', 'بيبعت…'));
+    });
+    let messages;
+    try {
+      const r = await api('/api/gallery');
+      messages = r.messages || [];
+    } catch {
+      node.remove();
+      return toast('مش قادر يجيب الوسائط');
+    }
+    const body = node.querySelector('.sheet-body');
+    body.innerHTML = '';
+    body.append(el('h3', 'sheet-h', 'الوسائط والملفات'));
+    const tabs = el('div', 'gal-tabs');
+    const grid = el('div', 'gal-grid');
+    const groups = {
+      صور: messages.filter((m) => m.kind === 'image' || m.kind === 'sticker'),
+      فيديو: messages.filter((m) => m.kind === 'video'),
+      صوت: messages.filter((m) => m.kind === 'voice'),
+      ملفات: messages.filter((m) => m.kind === 'doc')
+    };
+    const show = (name) => {
+      grid.innerHTML = '';
+      const list = groups[name] || [];
+      if (!list.length) { grid.append(el('div', 'sheet-note', 'مفيش حاجة هنا')); return; }
+      for (const m of list) {
+        if (m.kind === 'doc') {
+          const row = el('button', 'gal-doc');
+          row.type = 'button';
+          row.append(el('span', 'doc-icon', '📄'));
+          row.append(el('span', 'doc-name', m.body || 'ملف'));
+          row.addEventListener('click', () => openMediaFile(m));
+          grid.append(row);
+        } else if (m.kind === 'voice') {
+          grid.append(messageRowButton(m, (x) => { node.remove(); jumpTo(x.id); }));
+        } else {
+          const cell = el('button', 'gal-cell');
+          cell.type = 'button';
+          const img = el('img');
+          img.loading = 'lazy';
+          mediaURL(m.media_id || m.id).then((u) => { if (u) img.src = u; });
+          cell.append(img);
+          if (m.kind === 'video') cell.append(el('span', 'gal-play', '▶'));
+          cell.addEventListener('click', () => {
+            if (m.kind === 'sticker') { node.remove(); jumpTo(m.id); }
+            else if (m.kind === 'video') openMediaFile(m);
+            else openLightbox(img.src);
+          });
+          grid.append(cell);
+        }
+      }
+    };
+    for (const name of Object.keys(groups)) {
+      const b = el('button', 'gal-tab', name);
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        tabs.querySelectorAll('.gal-tab').forEach((x) => x.classList.toggle('on', x === b));
+        show(name);
+      });
+      if (name === 'صور') b.classList.add('on');
+      tabs.append(b);
+    }
+    body.append(tabs, grid);
+    show('صور');
+  }
+
+  function openInfo() {
+    sheet('sheet-info', (body, node) => {
+      const head = el('div', 'info-head');
+      const av = el('div', 'avatar big');
+      av.textContent = initial(S.other ? S.other.display : '');
+      head.append(av);
+      const who = el('div', 'info-who');
+      who.append(el('div', 'info-name', S.other ? S.other.display : 'لسه مسجلش'));
+      const on = S.other && S.online.includes(S.other.slot);
+      const ls = S.other && S.other.last_seen ? lastSeenText(S.other.last_seen) : '';
+      who.append(el('div', 'info-status', on ? 'متصل دلوقتي' : (ls || 'مش متصل')));
+      head.append(who);
+      body.append(head);
+      if (S.other && S.other.avatar_id) {
+        avatarURL(S.other.slot, false).then((u) => {
+          if (!u) return;
+          av.style.backgroundImage = 'url(' + u + ')';
+          av.style.backgroundSize = 'cover';
+          av.textContent = '';
+        });
+      }
+      const list = el('div', 'act-list');
+      const item = (label, fn) => {
+        const b = el('button', 'act-item', label);
+        b.type = 'button';
+        b.addEventListener('click', () => { node.remove(); fn(); });
+        list.append(b);
+      };
+      item('الوسائط والملفات', openGallery);
+      item('الرسايل المنجمة', openStarred);
+      item('دوّر في الشات', openSearch);
+      item('المظهر والخلفية', openTheme);
+      body.append(list);
+    });
+  }
+
+  function openMore() {
+    sheet('sheet-more', (body, node) => {
+      const list = el('div', 'act-list');
+      const item = (label, fn) => {
+        const b = el('button', 'act-item', label);
+        b.type = 'button';
+        b.addEventListener('click', () => { node.remove(); fn(); });
+        list.append(b);
+      };
+      item('معلومات عن جنجونه', openInfo);
+      item('دوّر في الشات', openSearch);
+      item('الوسائط والملفات', openGallery);
+      item('الرسايل المنجمة', openStarred);
+      item('المظهر والخلفية', openTheme);
+      item('الإعدادات', openSettings);
+      body.append(list);
+    });
+  }
+
+  /* ================= theme & wallpaper ================= */
+  function applyTheme() {
+    const t = S.theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+    document.body.dataset.wall = S.wall || '0';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#1A1113' : '#FAF6EF');
+  }
+
+  function openTheme() {
+    sheet('sheet-theme', (body) => {
+      body.append(el('h3', 'sheet-h', 'المظهر'));
+      const row = el('div', 'seg');
+      [['light', 'فاتح'], ['dark', 'غامق']].forEach(([k, label]) => {
+        const b = el('button', 'seg-btn' + (S.theme === k ? ' on' : ''), label);
+        b.type = 'button';
+        b.addEventListener('click', () => {
+          S.theme = k;
+          localStorage.setItem('cl.theme', k);
+          applyTheme();
+          row.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('on', x === b));
+        });
+        row.append(b);
+      });
+      body.append(row);
+      body.append(el('h3', 'sheet-h', 'الخلفية'));
+      const walls = el('div', 'walls');
+      for (let i = 0; i < 6; i++) {
+        const b = el('button', 'wall' + (S.wall === String(i) ? ' on' : ''));
+        b.type = 'button';
+        b.dataset.w = String(i);
+        b.addEventListener('click', () => {
+          S.wall = String(i);
+          localStorage.setItem('cl.wall', S.wall);
+          applyTheme();
+          walls.querySelectorAll('.wall').forEach((x) => x.classList.toggle('on', x === b));
+        });
+        walls.append(b);
+      }
+      body.append(walls);
+    });
+  }
+
+  function lastSeenText(ts) {
+    const diff = Date.now() - ts;
+    if (diff < 60000) return 'آخر ظهور دلوقتي';
+    const mins = Math.round(diff / 60000);
+    if (mins < 60) return 'آخر ظهور من ' + mins + ' دقيقة';
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return 'آخر ظهور من ' + hrs + ' ساعة';
+    return 'آخر ظهور ' + dayText(ts);
+  }
+
+  /* ================= attach menu: media, file, location ================= */
+  function pickFile(accept, onPick) {
+    const inp = el('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.style.position = 'fixed';
+    inp.style.left = '-9999px';
+    document.body.append(inp);
+    inp.addEventListener('change', () => {
+      const f = inp.files && inp.files[0];
+      setTimeout(() => inp.remove(), 200);
+      if (f) onPick(f);
+    });
+    inp.click();
+  }
+
+  function attachMenu() {
+    sheet('sheet-attach', (body, node) => {
+      const grid = el('div', 'attach-grid');
+      const mk = (icon, label, fn) => {
+        const b = el('button', 'attach-item');
+        b.type = 'button';
+        b.append(el('span', 'attach-icon', icon));
+        b.append(el('span', 'attach-label', label));
+        b.addEventListener('click', () => { node.remove(); fn(); });
+        grid.append(b);
+      };
+      mk('🖼️', 'صورة أو فيديو', () => pickFile('image/*,video/*', handleFile));
+      mk('📄', 'ملف', () => pickFile('*/*', (f) => handleFile(f, true)));
+      mk('📍', 'الموقع', sendLocation);
+      mk('📷', 'الكاميرا', openCamera);
+      body.append(grid);
+    });
+  }
+
+  function sendLocation() {
+    if (!navigator.geolocation) return toast('الموقع مش مدعوم في المتصفح ده');
+    toast('بنجيب موقعك…', 1600);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const body = pos.coords.latitude.toFixed(5) + ',' + pos.coords.longitude.toFixed(5);
+        try {
+          const { message } = await api('/api/messages', { method: 'POST', body: { kind: 'location', body } });
+          if (!S.byId.has(message.id)) addMessage(message);
+        } catch { toast('الموقع مبعتش'); }
+      },
+      () => toast('مش قادر يجيب موقعك، اتأكد من إذن الموقع'),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+    );
+  }
+
   /* ---------------- wire up ---------------- */
   function wire() {
     $('#login-form').addEventListener('submit', doLogin);
@@ -1597,14 +2301,24 @@
     });
 
     const input = $('#input');
-    input.addEventListener('input', () => { autosize(); refreshComposer(); sendTyping(); });
+    input.addEventListener('input', () => {
+      S.caret = input.selectionStart == null ? input.value.length : input.selectionStart;
+      autosize();
+      refreshComposer();
+      sendTyping();
+    });
+    ['click', 'keyup', 'select'].forEach((ev) =>
+      input.addEventListener(ev, () => {
+        if (input.selectionStart != null) S.caret = input.selectionStart;
+      })
+    );
     input.addEventListener('focus', () => closePanel());
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
     });
     $('#btn-send').addEventListener('click', sendText);
 
-    $('#btn-attach').addEventListener('click', () => $('#file-input').click());
+    $('#btn-attach').addEventListener('click', attachMenu);
     $('#file-input').addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
       e.target.value = '';
@@ -1646,6 +2360,10 @@
       if (f) f.click();
     });
 
+    const bs = $('#btn-search');
+    if (bs) bs.addEventListener('click', openSearch);
+    const bm = $('#btn-more');
+    if (bm) bm.addEventListener('click', openMore);
     $('#btn-call').addEventListener('click', startCall);
     $('#call-accept').addEventListener('click', acceptCall);
     $('#call-end').addEventListener('click', () => {
